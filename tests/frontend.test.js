@@ -20,12 +20,42 @@ test('daily briefing reports quote and headline availability independently',asyn
         ?Response.json({quotes:[quote],fetchedAt:new Date().toISOString(),source:'Test quote provider',expectedSymbols:1})
         :new Response('',{status:503});
     await withQuotes.run('openDailyBriefing()');
-    assert.match(withQuotes.element('dailyBriefStatus').textContent,/Quotes: 1 tracked symbols returned/);assert.match(withQuotes.element('dailyBriefStatus').textContent,/Headlines: unavailable/);
+    assert.match(withQuotes.element('dailyBriefStatus').textContent,/Quotes: 1 tracked symbol returned/);assert.match(withQuotes.element('dailyBriefStatus').textContent,/Headlines: unavailable/);
     const withNews=harness(new Map(),{boot:true});withNews.context.fetch=async url=>url.includes('/api/trending-stocks')
         ?new Response('',{status:503})
         :Response.json({articles:[{title:'Test headline',link:'https://news.example/story',publishedAt:'',summary:''}],source:'Test News'});
     await withNews.run('openDailyBriefing()');
     assert.match(withNews.element('dailyBriefStatus').textContent,/Quotes: unavailable/);assert.match(withNews.element('dailyBriefStatus').textContent,/Headlines: 1 returned/);
+});
+test('daily briefing shows fast headlines while quotes are pending and can refresh after failure',async()=>{
+    const h=harness(new Map(),{boot:true});
+    let finishQuotes,calls=0;
+    h.context.fetch=url=>{
+        calls++;
+        return url.includes('/api/trending-stocks')
+            ?new Promise(resolve=>{finishQuotes=resolve;})
+            :Promise.resolve(Response.json({articles:[{title:'Headline arrived first'}],source:'Fixture news'}));
+    };
+    const loading=h.run('openDailyBriefing()');
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.match(h.element('dailyBriefStatus').textContent,/Quotes: loading… Headlines: 1 returned/);
+    assert.equal(h.element('dailyBriefNews').children[0].children[0].textContent,'Headline arrived first');
+    assert.equal(h.element('dailyBriefRefresh').getAttribute('aria-disabled'),'true');
+    h.run('refreshDailyBriefing()');
+    assert.equal(calls,2,'refresh does not start duplicate requests while loading');
+    finishQuotes(new Response('',{status:503}));
+    await loading;
+    assert.equal(h.element('dailyBriefRefresh').getAttribute('aria-disabled'),'false');
+    h.context.fetch=async url=>url.includes('/api/trending-stocks')?Response.json({quotes:[{
+        symbol:'TEST',name:'Fixture quote',change:1,priceChange:null,previousPrice:null,marketTime:'bad',
+        estimate30m:{move:null,low:null,high:null}
+    }]}):new Response('',{status:503});
+    await h.run('refreshDailyBriefing()');
+    const [change,,scenario,detail]=h.element('dailyBriefMovers').children[0].children;
+    assert.equal(change.textContent,'+1.00%');
+    assert.match(scenario.textContent,/scenario unavailable/);
+    assert.match(detail.textContent,/Time unavailable/);
+    assert.doesNotMatch(detail.textContent,/previous close|Invalid Date/);
 });
 test('reopening the daily briefing ignores older responses and keeps the reader focus',async()=>{
     const h=harness(new Map(),{boot:true}),pending=[];
@@ -188,6 +218,50 @@ test('backup import validates, previews, replaces only app keys and preserves un
     assert.match(h.element('backupStatus').textContent,/Backup imported/);
 });
 
+test('valid backup replacement can preview damaged saved profiles without parsing them as valid data',async()=>{
+    for(const damaged of ['{broken','null','[]','{"invalid@example.test":{"name":"Damaged"}}']) {
+        const store=new Map([['novaUsers',damaged],['otherAppKey','keep']]);const h=harness(store,{boot:true});
+        const payload={product:'Turbo Stocks',formatVersion:1,data:{novaTheme:'light'}};
+        let preview='';h.context.confirm=message=>{preview=message;return true;};
+        h.element('backupImportFile').files=[{size:100,text:async()=>JSON.stringify(payload)}];
+        await h.run('importLocalBackup(document.getElementById("backupImportFile"))');
+        assert.match(preview,/unknown \(damaged saved profile data\)/);assert.match(preview,/Export a backup first/);
+        assert.equal(store.has('novaUsers'),false);assert.equal(store.get('novaTheme'),'light');assert.equal(store.get('otherAppKey'),'keep');
+        assert.match(h.element('backupStatus').textContent,/Backup imported/);
+        assert.equal(h.run('usersRecovery'),false,'valid replacement clears the previous recovery block');
+        await h.run('withAppDataLock(()=>saveUsers({"recovered@example.test":{name:"Recovered",email:"recovered@example.test",passwordHash:null,account:defaultAccount(),lessonProgress:{}}}))');
+        assert.equal(JSON.parse(store.get('novaUsers'))['recovered@example.test'].name,'Recovered','profile collection can be saved after recovery');
+    }
+});
+
+test('cancelling a replacement preview retains the original damaged profile records',async()=>{
+    const store=new Map([['novaUsers','{broken'],['novaTheme','dark']]);const h=harness(store,{boot:true});
+    h.context.confirm=()=>false;
+    h.element('backupImportFile').files=[{size:100,text:async()=>JSON.stringify({product:'Turbo Stocks',formatVersion:1,data:{novaTheme:'light'}})}];
+    await h.run('importLocalBackup(document.getElementById("backupImportFile"))');
+    assert.equal(store.get('novaUsers'),'{broken');assert.equal(store.get('novaTheme'),'dark');
+    assert.doesNotMatch(h.element('backupStatus').textContent,/Backup imported/);
+});
+
+test('a fresh workspace backup round-trips only after explicit empty replacement confirmation',async()=>{
+    const store=new Map([['otherAppKey','keep']]);const h=harness(store,{boot:true});
+    h.run('downloadJSON=payload=>{window.exportedBackup=payload};');
+    await h.run('exportLocalBackup()');
+    const payload=JSON.stringify(h.context.exportedBackup);
+    assert.deepEqual(JSON.parse(payload).data,{});
+    await h.run('withAppDataLock(()=>setLocal("novaTheme","dark"),{scope:"none"})');
+    let preview='';h.context.confirm=message=>{preview=message;return false;};
+    const input=h.element('backupImportFile');input.files=[{size:payload.length,text:async()=>payload}];
+    await h.run('importLocalBackup(document.getElementById("backupImportFile"))');
+    assert.match(preview,/This backup is empty/);assert.match(preview,/removes all saved Turbo Stocks data/);
+    assert.equal(store.get('novaTheme'),'dark');
+    h.context.confirm=()=>true;
+    await h.run('importLocalBackup(document.getElementById("backupImportFile"))');
+    assert.equal(store.has('novaTheme'),false);assert.equal(store.get('otherAppKey'),'keep');
+    assert.equal(h.run('account.cash'),100000);assert.equal(h.run('profile'),null);
+    assert.match(h.element('backupStatus').textContent,/Backup imported/);
+});
+
 test('invalid backup does not change saved browser data',async()=>{
     const store=new Map([['novaSession','keep@example.com'],['turboGuestStateV2','unchanged']]);const h=harness(store);
     h.element('backupImportFile').files=[{size:30,text:async()=>JSON.stringify({product:'Wrong',formatVersion:1,data:{novaSession:'x'}})}];
@@ -237,6 +311,7 @@ test('watchlist detail and full-position close update saved simulated records',(
 
 test('portfolio presents sample-price cost basis, P/L and textual cash-inclusive allocation',()=>{
     const h=harness(new Map(),{boot:true});
+    assert.match(h.element('portfolioConcentration').textContent,/currently holds virtual cash/);
     h.run('account=PaperEngine.execute(account,"AAPL","BUY",2,250);renderPortfolio()');
     assert.equal(h.element('portfolioValue').textContent,'$100,010.00');
     assert.equal(h.element('holdingsCostBasis').textContent,'$500.00');
@@ -244,6 +319,7 @@ test('portfolio presents sample-price cost basis, P/L and textual cash-inclusive
     assert.equal(h.element('allocationLegend').children.length,2);
     assert.match(h.element('positions').innerHTML,/Fixed sample/);
     assert.match(h.element('portfolioPerformance').textContent,/fixed educational sample prices/);
+    assert.match(h.element('portfolioConcentration').textContent,/AAPL.*100% of invested holdings and 0\.5% of the account including virtual cash/);
 });
 
 test('learning paths preserve existing ids and every lesson has an objective and explanation',()=>{

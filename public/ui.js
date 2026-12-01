@@ -8,12 +8,12 @@ const BACKUP_KEYS = new Set([
     "novaAccount", "novaLessonProgress", "novaProfile", "novaTheme",
     "turboGuestStateV2", "turboRememberTutor", "turboTutorHistory", "turboCommunityNotes"
 ]);
-const SCOPEABLE_KEYS = new Set(["turboRememberTutor", "turboTutorHistory", "turboCommunityNotes"]);
+const SCOPEABLE_KEYS = new Set(["turboRememberTutor", "turboTutorHistory", "turboCommunityNotes", "turboStudyJournal"]);
 const UNSAFE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
 
 function supportedBackupKey(key) {
     if (BACKUP_KEYS.has(key)) return true;
-    const match = /^(turboRememberTutor|turboTutorHistory|turboCommunityNotes):(.+)$/.exec(key);
+    const match = /^([^:]+):(.+)$/.exec(key);
     if (!match || !SCOPEABLE_KEYS.has(match[1])) return false;
     if (match[2] === "guest") return true;
     try {
@@ -129,7 +129,7 @@ function validateBackup(payload) {
     if (!plainRecord(payload, rootFields, ["product", "formatVersion", "data"]) || payload.product !== "Turbo Stocks" || payload.formatVersion !== BACKUP_VERSION || !payload.data || typeof payload.data !== "object" || Array.isArray(payload.data)) throw new Error("This is not a supported Turbo Stocks backup.");
     if (payload.exportedAt !== undefined && !validDate(payload.exportedAt)) throw new Error("The backup export date is invalid.");
     const keys = Object.keys(payload.data);
-    if (!keys.length || keys.length > 500) throw new Error("The backup has an invalid number of saved items.");
+    if (keys.length > 500) throw new Error("The backup has an invalid number of saved items.");
     let byteCount = 0;
     for (const [key, value] of Object.entries(payload.data)) {
         if (!supportedBackupKey(key) || typeof value !== "string") throw new Error(`Unsupported backup storage key: ${key}.`);
@@ -151,6 +151,7 @@ function validateBackup(payload) {
             if (!plainRecord(parsed, fields, ["email"]) || !validEmail(parsed.email) || (parsed.name !== undefined && (typeof parsed.name !== "string" || parsed.name.length > 80)) || (parsed.signedInAt !== undefined && !validDate(parsed.signedInAt))) throw new Error("Legacy profile data is invalid.");
         } else if (key === "turboTutorHistory" || key.startsWith("turboTutorHistory:")) validateChat(parsed, key);
         else if (key === "turboCommunityNotes" || key.startsWith("turboCommunityNotes:")) validateNotes(parsed, key);
+        else if (key.startsWith("turboStudyJournal:")) validateJournalEntries(parsed);
         else if ((key === "turboRememberTutor" || key.startsWith("turboRememberTutor:")) && !["true", "false"].includes(value)) throw new Error("Tutor history preference is invalid.");
     }
 
@@ -159,7 +160,7 @@ function validateBackup(payload) {
     if (payload.data.novaSession && !Object.hasOwn(users, payload.data.novaSession) && legacy?.email !== payload.data.novaSession) throw new Error("The active profile does not match a profile in this backup.");
     if (legacy && users[legacy.email] && users[legacy.email].email !== legacy.email) throw new Error("Legacy and current profile records do not agree.");
     for (const key of keys) {
-        const scope = /^(?:turboRememberTutor|turboTutorHistory|turboCommunityNotes):(.+)$/.exec(key)?.[1];
+        const scope = /^(?:turboRememberTutor|turboTutorHistory|turboCommunityNotes|turboStudyJournal):(.+)$/.exec(key)?.[1];
         if (scope && scope !== "guest") {
             const email = decodeURIComponent(scope);
             if (!Object.hasOwn(users, email) && legacy?.email !== email) throw new Error(`Profile-specific data for ${email} has no matching profile.`);
@@ -246,8 +247,15 @@ function changedCategories(keys) {
     if (keys.some(key => /Lessons|Progress/.test(key))) categories.push("lesson progress");
     if (keys.some(key => /TutorHistory/.test(key))) categories.push("tutor chats");
     if (keys.some(key => /CommunityNotes/.test(key))) categories.push("community notes");
+    if (keys.some(key => key.startsWith("turboStudyJournal:"))) categories.push("study journal entries");
     if (keys.some(key => /Theme|RememberTutor/.test(key))) categories.push("preferences");
     return categories.length ? categories.join(", ") : "saved app data";
+}
+
+function savedProfileCountForPreview(raw) {
+    if (raw === undefined) return 0;
+    try { return Object.keys(validateUsers(safeJSON(raw, "Current saved profiles"))).length; }
+    catch { return "unknown (damaged saved profile data)"; }
 }
 
 async function performImport(input,status,file=input.files?.[0]) {
@@ -262,10 +270,12 @@ async function performImport(input,status,file=input.files?.[0]) {
     const text=await file.text();
     if(new TextEncoder().encode(text).length>BACKUP_LIMIT)throw new Error("The backup exceeds the 10 MB import limit.");
     const imported=validateBackup(safeJSON(text,"Backup file")),previous=snapshotAppData();
-    const previousUsers=previous.novaUsers?Object.keys(JSON.parse(previous.novaUsers)).length:0;
+    const previousUsers=savedProfileCountForPreview(previous.novaUsers);
     const importedUsers=imported.novaUsers?Object.keys(JSON.parse(imported.novaUsers)).length:0;
     const affected=[...new Set([...Object.keys(previous),...Object.keys(imported)])];
-    if(!window.confirm(`Backup replacement preview\nCurrent saved items: ${Object.keys(previous).length}\nItems in backup: ${Object.keys(imported).length}\nDemo profiles: ${previousUsers} current → ${importedUsers} in backup\nAffected categories: ${changedCategories(affected)}\nTurbo Stocks keys missing from the backup will be removed. Other applications' browser data is not included. Continue?`))return false;
+    const emptyWarning=Object.keys(imported).length ? "" : "\nThis backup is empty. Importing it removes all saved Turbo Stocks data and opens a fresh local demo workspace.";
+    const damagedWarning=typeof previousUsers === "string" ? "\nCurrent profiles could not be counted. Export a backup first if you need a copy of damaged records." : "";
+    if(!window.confirm(`Backup replacement preview\nCurrent saved items: ${Object.keys(previous).length}\nItems in backup: ${Object.keys(imported).length}\nDemo profiles: ${previousUsers} current → ${importedUsers} in backup\nAffected categories: ${changedCategories(affected)}${emptyWarning}${damagedWarning}\nTurbo Stocks keys missing from the backup will be removed. Other applications' browser data is not included. Continue?`))return false;
     replaceAppData(imported);
     afterDataCommit(()=>{
         window.refreshWorkspaceFromStorage?.();
@@ -355,7 +365,7 @@ onDocumentReady(() => {
         if (![
             "novaSession", "novaUsers", "turboGuestStateV2", "novaGuestAccount", "novaGuestLessons", "novaTheme",
             "novaAccount", "novaLessonProgress", "novaProfile", "turboRememberTutor", "turboTutorHistory", "turboCommunityNotes"
-        ].includes(event.key) && !/^(turboRememberTutor|turboTutorHistory|turboCommunityNotes):/.test(event.key || "")) return;
+        ].includes(event.key) && !/^(turboRememberTutor|turboTutorHistory|turboCommunityNotes|turboStudyJournal):/.test(event.key || "")) return;
         if (activeImportLock(localStorage.getItem(IMPORT_LOCK_KEY))) return;
         syncAuthoritativeWorkspace();
     });

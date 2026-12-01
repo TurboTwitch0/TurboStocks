@@ -1,7 +1,7 @@
 (function(root){
 'use strict';
 const KEYS=new Set(['novaUsers','novaSession','novaGuestAccount','novaGuestLessons','novaAccount','novaLessonProgress','novaProfile','novaTheme','turboGuestStateV2','turboRememberTutor','turboTutorHistory','turboCommunityNotes']);
-const supported=key=>KEYS.has(key)||/^(turboRememberTutor|turboTutorHistory|turboCommunityNotes):.+$/.test(key);
+const supported=key=>KEYS.has(key)||/^(turboRememberTutor|turboTutorHistory|turboCommunityNotes|turboStudyJournal):.+$/.test(key);
 const signature=data=>JSON.stringify(Object.entries(data).sort(([a],[b])=>a.localeCompare(b)));
 const message='Safe saving requires browser IndexedDB storage. Existing available data remains readable and exportable; allow site storage and reload to edit.';
 function validData(data){return data!==null&&typeof data==='object'&&!Array.isArray(data)&&Object.entries(data).every(([key,value])=>supported(key)&&typeof value==='string');}

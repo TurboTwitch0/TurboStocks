@@ -368,6 +368,7 @@ function resetWorkspace() {
     $("tutorImagePreview").hidden=true;$("readChartImage").disabled=true;
     restoreTutorHistory();restoreCommunityNotes();renderCommunityNotes();
     if($("miniTutorMessages"))renderMiniTutorMessages();
+    window.refreshStudyJournal?.();
 }
 
 function loadUsers() {
@@ -452,6 +453,7 @@ function migrateLegacyUser() {
 
 function restoreSession() {
     portfolioRecovery=false;
+    usersRecovery=false;
     const users=migrateLegacyUser();const email=getLocal("novaSession") || legacySessionEmail;
     const user=email && Object.hasOwn(users,email)?users[email]:null;
     if(user){profile={name:user.name.slice(0,80),email:user.email,signedInAt:user.createdAt};account=restoreAccount(user.account);lessonProgress=restoreProgress(user.lessonProgress);}
@@ -466,6 +468,7 @@ function refreshWorkspaceFromStorage() {
     else{
         restoreCommunityNotes();
         if(!unsavedChat){$("chat")?.replaceChildren();restoreTutorHistory();renderMiniTutorMessages();}
+        window.refreshStudyJournal?.();
     }
     updateProfileButton();updateDashboard();renderPortfolio();renderLessons();renderCommunityNotes();updateLessonProgress();
 }
@@ -1871,132 +1874,155 @@ async function openDailyBriefing() {
     $("dailyBriefSources").textContent = "Waiting for current providers…";
     $("dailyBriefMovers").replaceChildren();
     $("dailyBriefNews").replaceChildren();
-    const [quotesResult, newsResult] = await Promise.allSettled([
-        fetch("/api/trending-stocks", { cache: "no-store", signal: AbortSignal.timeout(15000) })
-            .then(response => { if (!response.ok) throw new Error("Quotes unavailable"); return response.json(); })
-            .then(snapshot => { if (!snapshot || !Array.isArray(snapshot.quotes)) throw new Error("Invalid quote response"); return snapshot; }),
-        fetch("/api/search?q=stock%20market", { cache: "no-store", signal: AbortSignal.timeout(12000) })
-            .then(response => { if (!response.ok) throw new Error("Headlines unavailable"); return response.json(); })
-            .then(snapshot => { if (!snapshot || !Array.isArray(snapshot.articles)) throw new Error("Invalid headline response"); return snapshot; })
-    ]);
-    if (request !== dailyBriefRequest || !modal.classList.contains("open")) return;
-    const sources = [];
-    let quoteCount = 0;
-    let headlineCount = 0;
-    const appendCard = (container, parts) => {
-        const card = document.createElement("article");
-        card.className = "daily-brief-item";
-        for (const part of parts) if (part) card.append(part);
-        container.append(card);
-    };
-    if (quotesResult.status === "fulfilled") {
-        const snapshot = quotesResult.value;
-        const quotes = (Array.isArray(snapshot.quotes) ? snapshot.quotes : [])
-            .filter(quote => quote && typeof quote.symbol === "string" &&
-                typeof quote.change === "number" && Number.isFinite(quote.change))
-            .filter((quote, index, all) => all.findIndex(item => item.symbol === quote.symbol) === index)
-            .sort((first, second) => Number(second.change) - Number(first.change));
-        quoteCount = quotes.length;
-        if (quotes.length) {
-            const gainers = quotes.filter(quote => quote.change > 0).length;
-            const losers = quotes.filter(quote => quote.change < 0).length;
-            $("dailyBriefSummary").textContent = "Estimated change since the previous close: " + gainers +
-                " tracked companies are up and " + losers + " are down. This limited company sample is not a broad market index.";
-            const movers = $("dailyBriefMovers");
-            const selected = [...new Set([...quotes.slice(0, 3), ...quotes.slice(-3).reverse()])];
-            for (const quote of selected) {
-                const formatQuoteMoney = amount => {
-                    try {
-                        return new Intl.NumberFormat(undefined, {
-                            style: "currency", currency: /^[A-Z]{3}$/.test(quote.currency || "") ? quote.currency : "USD"
-                        }).format(amount);
-                    } catch { return Number(amount).toFixed(2) + " " + (quote.currency || "currency units"); }
-                };
-                const change = document.createElement("span");
-                const dollarChange = Number(quote.priceChange);
-                const percentChange = Number(quote.change);
-                change.className = "daily-brief-change " + (percentChange >= 0 ? "positive" : "negative");
-                let formattedChange = Number.isFinite(dollarChange)
-                    ? formatQuoteMoney(Math.abs(dollarChange))
-                    : "change unavailable";
-                change.textContent = Number.isFinite(dollarChange)
-                    ? (dollarChange >= 0 ? "+" : "−") + formattedChange + " (" + (percentChange >= 0 ? "+" : "") + percentChange.toFixed(2) + "%)"
-                    : (percentChange >= 0 ? "+" : "") + percentChange.toFixed(2) + "%";
-                const name = document.createElement("strong");
-                name.textContent = quote.symbol + " · " + quote.name;
-                const scenario = document.createElement("small");
-                const estimate = quote.estimate30m;
-                if (estimate && Number.isFinite(Number(estimate.move)) && Number.isFinite(Number(estimate.low)) && Number.isFinite(Number(estimate.high))) {
-                    const scenarioSign = Number(estimate.move) >= 0 ? "+" : "−";
-                    const lowSign = Number(estimate.low) >= 0 ? "+" : "−";
-                    const highSign = Number(estimate.high) >= 0 ? "+" : "−";
-                    const expectedPercent = Number(estimate.movePercent);
-                    const lowPercent = Number(estimate.lowPercent);
-                    const highPercent = Number(estimate.highPercent);
-                    scenario.textContent = "Next 30 min scenario: " + scenarioSign + formatQuoteMoney(Math.abs(Number(estimate.move))) +
-                        (Number.isFinite(expectedPercent) ? " (" + (expectedPercent >= 0 ? "+" : "−") + Math.abs(expectedPercent).toFixed(2) + "%)" : "") +
-                        " · recent-volatility range (illustration) " + lowSign + formatQuoteMoney(Math.abs(Number(estimate.low))) +
-                        (Number.isFinite(lowPercent) ? " (" + (lowPercent >= 0 ? "+" : "−") + Math.abs(lowPercent).toFixed(2) + "%)" : "") +
-                        " to " + highSign + formatQuoteMoney(Math.abs(Number(estimate.high))) +
-                        (Number.isFinite(highPercent) ? " (" + (highPercent >= 0 ? "+" : "−") + Math.abs(highPercent).toFixed(2) + "%)" : "") +
-                        " · " + (Number(estimate.directionalAgreement) || 0) + "/3 recent time windows agree · " + estimate.sampleBars + " bars";
-                    scenario.className = "daily-brief-scenario";
-                } else {
-                    scenario.textContent = "30-minute estimate unavailable; current intraday quote history is stale or too short.";
-                    scenario.className = "daily-brief-scenario muted";
-                }
-                const detail = document.createElement("small");
-                detail.textContent = "Provider quote " +
-                    (quote.marketTime ? "as of " + new Date(quote.marketTime).toLocaleString() : "with no timestamp") +
-                    (Number.isFinite(Number(quote.previousPrice)) ? " · previous close " + formatQuoteMoney(Number(quote.previousPrice)) : "") +
-                    " · " + (snapshot.source || "market-data provider");
-                appendCard(movers, [change, name, scenario, detail]);
-            }
-            sources.push(snapshot.source || "Market data provider");
-        } else {
-            $("dailyBriefSummary").textContent = "No usable market quotes were returned.";
-            $("dailyBriefMovers").textContent = "Quotes unavailable.";
+    const refreshButton = $("dailyBriefRefresh");
+    refreshButton?.setAttribute("aria-disabled", "true");
+    const sections = { Quotes: null, Headlines: null };
+    const isCurrent = () => request === dailyBriefRequest && modal.classList.contains("open");
+
+    async function loadSection(label, records, fetchSection, render) {
+        let data = null;
+        try {
+            const response = await fetchSection();
+            if (!response.ok) throw new Error("Market data unavailable");
+            const snapshot = await response.json();
+            if (Array.isArray(snapshot?.[records])) data = snapshot;
+        } catch {
+            // Each section can recover independently if its provider fails.
         }
-    } else {
-        $("dailyBriefSummary").textContent = "The market snapshot is unavailable right now.";
-        $("dailyBriefMovers").textContent = "Try again later.";
+        if (!isCurrent()) return;
+        sections[label] = render(data);
+        const sources = Object.values(sections).map(section => section?.source).filter(Boolean);
+        const pending = Object.values(sections).some(section => section === null);
+        $("dailyBriefStatus").textContent = Object.entries(sections).map(([name, section]) =>
+            `${name}: ${section?.message ?? "loading…"}`
+        ).join(" ");
+        $("dailyBriefSources").textContent = sources.length
+            ? "Sources: " + [...new Set(sources)].join(" · ") + ". Quotes may be delayed."
+            : pending ? "Waiting for current providers…" : "No usable provider data was returned.";
+        if (!pending) refreshButton?.setAttribute("aria-disabled", "false");
     }
-    if (newsResult.status === "fulfilled") {
-        const data = newsResult.value;
-        const articles = data.articles.filter(article => article && typeof article.title === "string").slice(0, 5);
-        headlineCount = articles.length;
-        const news = $("dailyBriefNews");
-        for (const article of articles) {
-            const title = document.createElement("strong");
-            title.textContent = article.title || "Untitled headline";
-            const detail = document.createElement("small");
-            detail.textContent = [
-                article.publishedAt ? new Date(article.publishedAt).toLocaleString() : "Publication time unavailable",
-                article.summary || ""
-            ].filter(Boolean).join(" · ");
-            let sourceLink = null;
-            try {
-                const url = new URL(article.link);
-                if (["https:", "http:"].includes(url.protocol)) {
-                    sourceLink = document.createElement("a");
-                    sourceLink.href = url.href;
-                    sourceLink.target = "_blank";
-                    sourceLink.rel = "noopener noreferrer";
-                    sourceLink.textContent = "Read source ↗";
-                }
-            } catch {}
-            appendCard(news, [title, detail, sourceLink]);
+    await Promise.all([
+        loadSection("Quotes", "quotes", () =>
+            fetch("/api/trending-stocks", { cache: "no-store", signal: AbortSignal.timeout(15000) }), renderBriefQuotes),
+        loadSection("Headlines", "articles", () =>
+            fetch("/api/search?q=stock%20market", { cache: "no-store", signal: AbortSignal.timeout(12000) }), renderBriefHeadlines)
+    ]);
+}
+
+function refreshDailyBriefing() {
+    if ($("dailyBriefRefresh")?.getAttribute("aria-disabled") !== "true") return openDailyBriefing();
+}
+
+function appendBriefCard(container, parts) {
+    const card = document.createElement("article");
+    card.className = "daily-brief-item";
+    for (const part of parts) if (part) card.append(part);
+    container.append(card);
+}
+
+function briefDisplayTime(value, fallback) {
+    return typeof value === "string" && Number.isFinite(Date.parse(value))
+        ? new Date(value).toLocaleString()
+        : fallback;
+}
+
+function renderBriefQuotes(snapshot) {
+    if (!snapshot) {
+        $("dailyBriefSummary").textContent = "The market snapshot is unavailable right now.";
+        $("dailyBriefMovers").textContent = "Try refreshing the update.";
+        return { message: "unavailable." };
+    }
+    const quotes = snapshot.quotes
+        .filter(quote => quote && typeof quote.symbol === "string" && quote.symbol && Number.isFinite(quote.change))
+        .filter((quote, index, all) => all.findIndex(item => item.symbol === quote.symbol) === index)
+        .sort((first, second) => second.change - first.change);
+    if (!quotes.length) {
+        $("dailyBriefSummary").textContent = "No usable market quotes were returned.";
+        $("dailyBriefMovers").textContent = "Quotes unavailable.";
+        return { message: "unavailable." };
+    }
+    const gainers = quotes.filter(quote => quote.change > 0).length;
+    const losers = quotes.filter(quote => quote.change < 0).length;
+    const unchanged = quotes.length - gainers - losers;
+    $("dailyBriefSummary").textContent = `Change since the previous close among tracked companies. ${gainers} up, ${losers} down, ${unchanged} unchanged.`;
+    const movers = $("dailyBriefMovers");
+    const selected = [...new Set([...quotes.slice(0, 3), ...quotes.slice(-3).reverse()])];
+    const source = typeof snapshot.source === "string" && snapshot.source.trim() ? snapshot.source : "Market data provider";
+    for (const quote of selected) {
+        const formatQuoteMoney = amount => {
+            if (typeof quote.currency !== "string" || !/^[A-Z]{3}$/.test(quote.currency)) return amount.toFixed(2) + " currency units";
+            return new Intl.NumberFormat(undefined, { style: "currency", currency: quote.currency }).format(amount);
+        };
+        const change = document.createElement("span");
+        const dollarChange = quote.priceChange;
+        const percentChange = quote.change;
+        const signed = (value, format) => (value < 0 ? "−" : "+") + format(Math.abs(value));
+        const formatPercent = value => value.toFixed(2) + "%";
+        const observed = signed(percentChange, formatPercent);
+        change.className = "daily-brief-change " + (percentChange >= 0 ? "positive" : "negative");
+        change.textContent = Number.isFinite(dollarChange)
+            ? `${signed(dollarChange, formatQuoteMoney)} (${observed})`
+            : observed;
+        const name = document.createElement("strong");
+        name.textContent = typeof quote.name === "string" && quote.name.trim() ? quote.symbol + " · " + quote.name : quote.symbol;
+        const scenario = document.createElement("small");
+        const estimate = quote.estimate30m;
+        if (estimate && [estimate.move, estimate.low, estimate.high].every(Number.isFinite) &&
+            estimate.low <= estimate.move && estimate.move <= estimate.high) {
+            const formatEstimate = (value, percent) => signed(value, formatQuoteMoney) +
+                (Number.isFinite(percent) ? " (" + signed(percent, formatPercent) + ")" : "");
+            scenario.textContent = "Next 30 min scenario: " + formatEstimate(estimate.move, estimate.movePercent) +
+                " · recent-volatility range (illustration) " + formatEstimate(estimate.low, estimate.lowPercent) +
+                " to " + formatEstimate(estimate.high, estimate.highPercent);
+            if (Number.isInteger(estimate.directionalAgreement) && estimate.directionalAgreement >= 0 && estimate.directionalAgreement <= 3) {
+                scenario.textContent += ` · ${estimate.directionalAgreement}/3 recent time windows agree`;
+            }
+            if (Number.isInteger(estimate.sampleBars) && estimate.sampleBars > 0) scenario.textContent += ` · ${estimate.sampleBars} bars`;
+            scenario.className = "daily-brief-scenario";
+        } else {
+            scenario.textContent = "30-minute scenario unavailable. It requires recent intraday history.";
+            scenario.className = "daily-brief-scenario muted";
         }
-        if (!articles.length) news.textContent = "No headlines were returned.";
-        sources.push(data.source || "News provider");
-    } else $("dailyBriefNews").textContent = "Headlines are unavailable. Try again later.";
-    $("dailyBriefSources").textContent = sources.length
-        ? "Sources: " + [...new Set(sources)].join(" · ") + ". Quotes may be delayed; this is not investment advice."
-        : "No providers responded. No current market facts are shown.";
-    $("dailyBriefStatus").textContent = [
-        quoteCount ? `Quotes: ${quoteCount} tracked symbols returned; provider data may be delayed.` : "Quotes: unavailable.",
-        newsResult.status === "fulfilled" ? `Headlines: ${headlineCount} returned.` : "Headlines: unavailable."
-    ].join(" ");
+        const detail = document.createElement("small");
+        detail.textContent = "Provider quote · " + briefDisplayTime(quote.marketTime, "Time unavailable") +
+            (Number.isFinite(quote.previousPrice) && quote.previousPrice > 0 ? " · previous close " + formatQuoteMoney(quote.previousPrice) : "") +
+            " · " + source;
+        appendBriefCard(movers, [change, name, scenario, detail]);
+    }
+    return { message: `${quotes.length} tracked symbol${quotes.length === 1 ? "" : "s"} returned.`, source };
+}
+
+function renderBriefHeadlines(snapshot) {
+    const news = $("dailyBriefNews");
+    if (!snapshot) {
+        news.textContent = "Headlines are unavailable. Try refreshing the update.";
+        return { message: "unavailable." };
+    }
+    const articles = snapshot.articles.filter(article => article && typeof article.title === "string" && article.title.trim()).slice(0, 5);
+    for (const article of articles) {
+        const title = document.createElement("strong");
+        title.textContent = article.title;
+        const detail = document.createElement("small");
+        detail.textContent = [briefDisplayTime(article.publishedAt, "Publication time unavailable"), article.summary]
+            .filter(text => typeof text === "string" && text.trim()).join(" · ");
+        let sourceLink = null;
+        try {
+            const url = new URL(article.link);
+            if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password) {
+                sourceLink = document.createElement("a");
+                sourceLink.href = url.href;
+                sourceLink.target = "_blank";
+                sourceLink.rel = "noopener noreferrer";
+                sourceLink.textContent = "Read source ↗";
+            }
+        } catch {}
+        appendBriefCard(news, [title, detail, sourceLink]);
+    }
+    if (!articles.length) news.textContent = "No headlines were returned.";
+    return {
+        message: `${articles.length} returned.`,
+        source: articles.length ? (typeof snapshot.source === "string" && snapshot.source.trim() ? snapshot.source : "News provider") : ""
+    };
 }
 
 function closeDailyBriefing() {
@@ -2077,6 +2103,7 @@ function renderPortfolio() {
     try { metrics = window.PaperEngine.metrics(account, prices); }
     catch (error) {
         positions.innerHTML = `<p class="error-state" role="alert">${escapeHTML(error.message)} Export a backup before resetting damaged data.</p>`;
+        updatePortfolioConcentration(null, []);
         return;
     }
 
@@ -2124,8 +2151,29 @@ function renderPortfolio() {
     $("positionCount").textContent = holdings.length;
     updatePaperMetrics();
     updateAllocation(metrics, holdings);
+    updatePortfolioConcentration(metrics, holdings);
     renderTradeHistory();
 
+}
+
+function updatePortfolioConcentration(metrics, holdings) {
+    const output = $("portfolioConcentration");
+    if (!output) return;
+    if (!metrics || portfolioRecovery) {
+        output.textContent = "Position concentration is unavailable while the portfolio is damaged.";
+        return;
+    }
+    const largest = holdings[0];
+    if (!largest) {
+        output.textContent = "Your paper portfolio currently holds virtual cash. After a practice trade, you can compare each position’s weight with your holdings and your whole account.";
+        return;
+    }
+    const percentage = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
+    const investedShare = percentage.format(largest.value / metrics.marketValue);
+    const totalShare = percentage.format(largest.value / metrics.value);
+    const size = `${largest.symbol} is your largest holding: ${investedShare} of invested holdings and ${totalShare} of the account including virtual cash.`;
+    const explain = "A larger position has more influence on holdings value. Companies can still share risks even when their weights are evenly spread.";
+    output.textContent = `${size} ${explain}`;
 }
 
 function updateAllocation(metrics, holdings) {

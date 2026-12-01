@@ -40,7 +40,7 @@ function harness(store=new Map(),{blocked=false,boot=false}={}) {
     const locks={request(name,options,callback){try{return Promise.resolve(callback({name}));}catch(error){return Promise.reject(error);}}};
     const context=vm.createContext({console,TextEncoder,crypto:webcrypto,URL,Blob,Date,AbortSignal,Response,PaperEngine,document,workspaceAuthority:authority,localStorage:storage,location:{hash:'',origin:'http://localhost:3000',hostname:'localhost'},navigator:{onLine:true,locks},MutationObserver:class{constructor(){}observe(){}},requestAnimationFrame:fn=>fn(),setTimeout:(fn,ms)=>{const id=++timer;if(ms<100)fn();else timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),setInterval:()=>++timer,clearInterval(){},scrollTo(){},confirm:()=>true,fetch:async()=>new Response('',{status:503}),addEventListener(name,fn){if(!windowEvents.has(name))windowEvents.set(name,[]);windowEvents.get(name).push(fn);}});
     context.window=context;context.isSecureContext=true;context.history={replaceState:(a,b,hash)=>context.location.hash=hash};
-    vm.runInContext(fs.readFileSync('public/app.js','utf8'),context);vm.runInContext(fs.readFileSync('public/ui.js','utf8'),context);
+    for(const script of ['app.js','study-journal.js','ui.js'])vm.runInContext(fs.readFileSync('public/'+script,'utf8'),context);
     const run=code=>vm.runInContext(code,context);
     if(boot)for(const fn of events.get('DOMContentLoaded')||[])fn();
     return {context,element,store,run,events,windowEvents,timers,storage,authority};

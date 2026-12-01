@@ -5,10 +5,10 @@ const fs = require('node:fs');
 test('service worker caches shell only, bypasses APIs and external requests',async () => {
  const handlers={},added=[],put=[];
  const context=vm.createContext({URL,Promise,self:{location:{origin:'https://turbo.test'},addEventListener:(name,handler)=>handlers[name]=handler},
- caches:{open:async()=>({addAll:async files=>added.push(...files),put:async request=>put.push(request.url),match:async()=>({offline:true})}),keys:async()=>[]},fetch:async()=>({ok:true,clone(){return {};}})});
+ caches:{open:async()=>({addAll:async files=>added.push(...files),put:async request=>put.push(request),match:async()=>({offline:true})}),keys:async()=>[]},fetch:async()=>({ok:true,clone(){return {};}})});
  vm.runInContext(fs.readFileSync('public/sw.js','utf8'),context);
  let pending;handlers.install({waitUntil:promise=>pending=promise});await pending;
- assert.ok(added.includes('/'));assert.ok(added.includes('/icons/turbo-mark.svg'));assert.ok(!added.some(path=>path.startsWith('/api')));
+ assert.ok(added.includes('/'));assert.ok(added.includes('/icons/turbo-mark.svg'));assert.ok(added.includes('/study-journal.js'));assert.ok(!added.some(path=>path.startsWith('/api')));
  for (const url of ['https://turbo.test/api/trending-stocks','https://external.test/model.wasm','https://turbo.test/health']) {
   let handled=false;handlers.fetch({request:{method:'GET',url},respondWith:()=>handled=true});assert.equal(handled,false,url);
  }
@@ -27,7 +27,36 @@ test('offline shell requests with query parameters use the current release cache
   assert.equal((await response).offline,true);
  }
  assert.deepEqual(lookups,['/','/app.js','/styles.css']);
- assert.ok(opened.every(name=>name==='turbo-shell-v1.6.1-watchlist-focus'));
+ assert.ok(opened.every(name=>name==='turbo-shell-2026-11-30-journal'));
+});
+test('successful query-string shell refreshes replace the canonical offline copy while HTTP failures preserve it', async () => {
+ const handlers={},stored=new Map(),fetched=[],written=[];
+ const response=(body,ok=true)=>({body,ok,clone(){return response(body,ok);}});
+ const keyFor=request=>new URL(typeof request==='string'?request:request.url,'https://turbo.test').href;
+ const cache={put:async(request,value)=>{const key=keyFor(request);written.push(key);stored.set(key,value);},match:async request=>stored.get(keyFor(request))};
+ const context=vm.createContext({URL,Promise,self:{location:{origin:'https://turbo.test'},addEventListener:(name,handler)=>handlers[name]=handler},
+  caches:{open:async()=>cache},fetch:async request=>{fetched.push(request.url);return response('refreshed '+new URL(request.url).pathname);}});
+ vm.runInContext(fs.readFileSync('public/sw.js','utf8'),context);
+ const request=async path=>{
+  let result,pending;
+  handlers.fetch({request:{method:'GET',url:'https://turbo.test'+path},respondWith:value=>result=value,waitUntil:value=>pending=value});
+  const value=await result;if(pending)await pending;return value;
+ };
+ for(const path of ['/?view=portfolio','/app.js?v=next','/styles.css?theme=dark','/study-journal.js?v=next']) {
+  const canonical=new URL(path,'https://turbo.test').pathname;
+  stored.set('https://turbo.test'+canonical,response('installed '+canonical));
+  assert.equal((await request(path)).body,'refreshed '+canonical);
+ }
+ assert.equal(stored.size,4,'query variants must not accumulate separate offline shell entries');
+ assert.deepEqual(written,['https://turbo.test/','https://turbo.test/app.js','https://turbo.test/styles.css','https://turbo.test/study-journal.js']);
+ assert.equal(fetched[1],'https://turbo.test/app.js?v=next','network request keeps its original query string');
+ context.fetch=async()=>response('upstream failure',false);
+ assert.equal((await request('/app.js?v=failed')).body,'upstream failure');
+ context.fetch=async()=>{throw new Error('Offline');};
+ for(const path of ['/?view=other','/app.js?v=other','/styles.css?theme=light','/study-journal.js?v=other']) {
+  assert.equal((await request(path)).body,'refreshed '+new URL(path,'https://turbo.test').pathname);
+ }
+ assert.equal(stored.size,4);
 });
 test('manifest icons are actual PNG files with declared sizes', () => {
  const manifest=JSON.parse(fs.readFileSync('public/manifest.webmanifest','utf8'));
@@ -40,9 +69,9 @@ test('manifest icons are actual PNG files with declared sizes', () => {
 test('release service worker uses a fresh cache and removes prior Turbo Stocks shell caches', async () => {
  const handlers={},deleted=[];
  const context=vm.createContext({URL,Promise,self:{location:{origin:'https://turbo.test'},addEventListener:(name,handler)=>handlers[name]=handler},
-  caches:{keys:async()=>['turbo-shell-v1.3.1','turbo-shell-v1.3.2','other-app-cache','turbo-shell-v1.3.3','turbo-shell-v1.6.1-search-dialog','turbo-shell-v1.6.1-mobile-data','turbo-shell-v1.6.1-safe-saves','turbo-shell-v1.6.1-quiz-presentation','turbo-shell-v1.6.1-authority','turbo-shell-v1.6.1-dialog-focus','turbo-shell-v1.6.1-watchlist-focus'],delete:async key=>deleted.push(key)}});
+  caches:{keys:async()=>['turbo-shell-v1.3.1','turbo-shell-v1.3.2','other-app-cache','turbo-shell-v1.3.3','turbo-shell-v1.6.1-search-dialog','turbo-shell-v1.6.1-mobile-data','turbo-shell-v1.6.1-safe-saves','turbo-shell-v1.6.1-quiz-presentation','turbo-shell-v1.6.1-authority','turbo-shell-v1.6.1-dialog-focus','turbo-shell-v1.6.1-watchlist-focus','turbo-shell-2026-11-30-journal'],delete:async key=>deleted.push(key)}});
  vm.runInContext(fs.readFileSync('public/sw.js','utf8'),context);
  let pending;handlers.activate({waitUntil:promise=>pending=promise});await pending;
- assert.deepEqual(deleted,['turbo-shell-v1.3.1','turbo-shell-v1.3.2','turbo-shell-v1.3.3','turbo-shell-v1.6.1-search-dialog','turbo-shell-v1.6.1-mobile-data','turbo-shell-v1.6.1-safe-saves','turbo-shell-v1.6.1-quiz-presentation','turbo-shell-v1.6.1-authority','turbo-shell-v1.6.1-dialog-focus']);
+ assert.deepEqual(deleted,['turbo-shell-v1.3.1','turbo-shell-v1.3.2','turbo-shell-v1.3.3','turbo-shell-v1.6.1-search-dialog','turbo-shell-v1.6.1-mobile-data','turbo-shell-v1.6.1-safe-saves','turbo-shell-v1.6.1-quiz-presentation','turbo-shell-v1.6.1-authority','turbo-shell-v1.6.1-dialog-focus','turbo-shell-v1.6.1-watchlist-focus']);
 });
 

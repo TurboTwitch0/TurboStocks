@@ -20,6 +20,7 @@
 </head>
 
 <body inert>
+<p id="startupNotice" class="startup-notice" role="status">Starting Turbo Stocks… Reload the page if startup stalls.</p>
 <a class="skip-link" href="#main-content">Skip to content</a>
 <p id="connectionStatus" class="connection-status" role="status" hidden>Offline — cached lessons and fixed sample trading only. News and provider quotes need internet.</p>
 
@@ -638,12 +639,10 @@
 
         </div>
 
-        <button
-            class="primary"
-            onclick="showPage('markets')"
-        >
-            Find a stock
-        </button>
+        <div class="journal-actions">
+            <button type="button" class="secondary" onclick="goToStudyJournal()">Study journal</button>
+            <button type="button" class="primary" onclick="showPage('markets')">Find a stock</button>
+        </div>
 
     </div>
 
@@ -700,6 +699,11 @@
             <p id="portfolioPerformance" class="small"></p>
             <p class="small">Total return is not shown: this demo does not retain a complete starting-capital and cash-flow record to support a reliable denominator.</p>
             <p class="small">All paper prices are fixed educational samples. No daily performance or live quote is used for these calculations.</p>
+            <div class="concentration-note">
+                <h4>Position concentration</h4>
+                <p id="portfolioConcentration" class="small"></p>
+                <button type="button" class="secondary" onclick="openLesson('correlation')">Study shared risks</button>
+            </div>
         </section>
     </div>
 
@@ -753,6 +757,54 @@
 
     </div>
 
+
+    <section class="card journal-card" aria-labelledby="journalTitle">
+        <div class="card-title">
+            <div>
+                <h3 id="journalTitle" tabindex="-1">Study journal</h3>
+                <p class="small">Record your reasoning before a paper trade. Come back later to review what you learned. Entries stay with this browser profile and are included in its browser backup.</p>
+            </div>
+            <button type="button" id="journalNew" class="primary" onclick="startJournalEntry()">New entry</button>
+        </div>
+        <p id="journalStatus" class="small journal-status" role="status"></p>
+        <form id="journalForm" hidden>
+            <fieldset id="journalFields">
+                <legend id="journalFormTitle">New journal entry</legend>
+                <div class="journal-form-grid">
+                    <label>Study question
+                        <input id="journalQuestion" required maxlength="100" placeholder="e.g. What could change my view?">
+                    </label>
+                    <label>Company (optional)
+                        <select id="journalSymbol"><option value="">General market study</option></select>
+                    </label>
+                </div>
+                <label>Evidence and plan
+                    <textarea id="journalPlan" rows="3" maxlength="800" required placeholder="What did you observe? What do you plan to practice?"></textarea>
+                </label>
+                <label>Risk or uncertainty (optional)
+                    <textarea id="journalRisk" rows="2" maxlength="500" placeholder="What could go differently?"></textarea>
+                </label>
+                <label>Review (optional)
+                    <textarea id="journalReview" rows="3" maxlength="800" placeholder="What happened? What would you do differently in your next practice trade?"></textarea>
+                </label>
+                <div class="journal-actions">
+                    <button type="submit" class="primary" id="journalSave">Save entry</button>
+                    <button type="button" class="secondary" onclick="cancelJournalEntry()">Cancel</button>
+                    <button type="button" class="secondary journal-delete" id="journalDelete" onclick="deleteJournalEntry()" hidden>Delete entry</button>
+                </div>
+            </fieldset>
+        </form>
+        <div class="journal-toolbar">
+            <label for="journalFilter">Show entries</label>
+            <select id="journalFilter" onchange="renderStudyJournal()">
+                <option value="all">All entries</option>
+                <option value="open">To review</option>
+                <option value="reviewed">Reviewed</option>
+            </select>
+            <p id="journalCount" class="small"></p>
+        </div>
+        <div id="journalList" class="journal-list"></div>
+    </section>
 
     <div class="card">
 
@@ -1519,7 +1571,10 @@
         <h3>Recent headlines</h3><div id="dailyBriefNews" class="daily-brief-list"></div>
         <p id="dailyBriefSources" class="small"></p>
         <p class="small">Market data can be delayed or unavailable. Headlines are provider excerpts, not verified recommendations. Paper trading uses separate fixed sample prices.</p>
-        <button type="button" class="secondary" onclick="closeDailyBriefing()">Done</button>
+        <div class="daily-brief-actions">
+            <button type="button" class="secondary" id="dailyBriefRefresh" aria-disabled="false" onclick="refreshDailyBriefing()">Refresh update</button>
+            <button type="button" class="secondary" onclick="closeDailyBriefing()">Done</button>
+        </div>
     </section>
 </div>
 

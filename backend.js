@@ -6,15 +6,22 @@ const SYMBOLS = [['AAPL','Apple'],['MSFT','Microsoft'],['NVDA','NVIDIA'],['AMD',
 function safeHttpUrl(value) {
     try {const url = new URL(String(value || '')); return ['https:','http:'].includes(url.protocol) && !url.username && !url.password ? url.href : '';} catch {return '';}
 }
-function estimateNext30Minutes(closes, timestamps, currentPrice) {
+function providerNumber(value) {
+    // JSON booleans, null, arrays and objects are not provider prices or times.
+    if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return NaN;
+    return Number(value);
+}
+function estimateNext30Minutes(closes, timestamps, currentPrice, quoteTimestamp) {
     if (!Array.isArray(closes) || !Array.isArray(timestamps) || closes.length !== timestamps.length) return null;
-    const points = closes.map((close, index) => ({close:Number(close),time:Number(timestamps[index])}))
-        .filter(point => Number.isFinite(point.close) && point.close > 0 && Number.isFinite(point.time))
+    const points = closes.map((close, index) => ({close:providerNumber(close),time:providerNumber(timestamps[index])}))
+        .filter(point => Number.isFinite(point.close) && point.close > 0 && Number.isFinite(point.time) && point.time > 0)
         .slice(-40);
     if (points.length < 15) return null;
     const lastTime = points[points.length - 1].time;
     // A recent quote timestamp does not make older or incoherent bars current.
     if (Math.abs(Date.now() / 1000 - lastTime) > 300) return null;
+    // One-minute bars and the quote must describe the same market window.
+    if (!Number.isFinite(quoteTimestamp) || Math.abs(quoteTimestamp - lastTime) > 120) return null;
     if (points.some((point, index) => index > 0 && point.time <= points[index - 1].time)) return null;
     const recent = points.filter(point => lastTime - point.time <= 30 * 60 && lastTime >= point.time);
     if (recent.length < 15 || lastTime - recent[0].time < 14 * 60) return null;
@@ -55,7 +62,10 @@ function estimateNext30Minutes(closes, timestamps, currentPrice) {
     const low=Number(currentPrice)*Math.expm1(scenarioReturn-horizonVolatility*1.96);
     const high=Number(currentPrice)*Math.expm1(scenarioReturn+horizonVolatility*1.96);
     if (![move,low,high,totalMinutes,horizonVolatility].every(Number.isFinite)) return null;
-    return {horizonMinutes:horizon,move,movePercent:Math.expm1(scenarioReturn)*100,low,lowPercent:(Math.expm1(scenarioReturn-horizonVolatility*1.96))*100,high,highPercent:(Math.expm1(scenarioReturn+horizonVolatility*1.96))*100,directionalAgreement,sampleBars:recent.length,observedMinutes:totalMinutes};
+    return {
+        estimate:{horizonMinutes:horizon,move,movePercent:Math.expm1(scenarioReturn)*100,low,lowPercent:(Math.expm1(scenarioReturn-horizonVolatility*1.96))*100,high,highPercent:(Math.expm1(scenarioReturn+horizonVolatility*1.96))*100,directionalAgreement,sampleBars:recent.length,observedMinutes:totalMinutes},
+        expiresAt:Math.min(quoteTimestamp,lastTime)*1000+300000,
+    };
 }
 async function readLimited(response, limit = 1024 * 1024) {
     const reader = response.body?.getReader();
@@ -130,29 +140,41 @@ function createApp({fetchImpl = globalThis.fetch, liveData = process.env.LIVE_DA
                 const url = new URL(`https://query1.finance.yahoo.com/v8/finance/chart/${symbol}`);url.searchParams.set('range','1d');url.searchParams.set('interval','1m');
                 const payload = JSON.parse(await requestText(url));
                 const meta = payload.chart?.result?.[0]?.meta;
-                const price = Number(meta?.regularMarketPrice), previous = Number(meta?.chartPreviousClose ?? meta?.previousClose);
+                const price = providerNumber(meta?.regularMarketPrice), previous = providerNumber(meta?.chartPreviousClose ?? meta?.previousClose);
                 if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(previous) || previous <= 0) return null;
                 const change=((price-previous)/previous)*100;
                 if(!Number.isFinite(change))return null;
-                const timestamp = Number(meta?.regularMarketTime);
+                const timestamp = providerNumber(meta?.regularMarketTime);
                 const date = new Date(timestamp * 1000);
                 const series=payload.chart?.result?.[0], closes=series?.indicators?.quote?.[0]?.close;
                 const quoteIsFresh=Number.isFinite(timestamp) && Math.abs(Date.now()/1000-timestamp)<=300;
-                const estimate=quoteIsFresh ? estimateNext30Minutes(closes,series?.timestamp,price) : null;
-                return {symbol,name,price,previousPrice:previous,priceChange:price-previous,change,estimate30m:estimate,marketTime:Number.isFinite(timestamp) && !Number.isNaN(date.getTime()) ? date.toISOString() : '',currency:String(meta?.currency || 'Unknown')};
+                const scenario=quoteIsFresh ? estimateNext30Minutes(closes,series?.timestamp,price,timestamp) : null;
+                return {
+                    quote:{symbol,name,price,previousPrice:previous,priceChange:price-previous,change,estimate30m:scenario?.estimate ?? null,marketTime:Number.isFinite(timestamp) && timestamp > 0 && !Number.isNaN(date.getTime()) ? date.toISOString() : '',currency:String(meta?.currency || 'Unknown')},
+                    scenarioExpiresAt:scenario?.expiresAt ?? 0,
+                };
             } catch {return null;}
         }));
-        const quotes = results.filter(Boolean);
-        if (!quotes.length) throw new Error('Quotes unavailable');
-        const data = {source:'Yahoo Finance · experimental unofficial integration',fetchedAt:new Date().toISOString(),expectedSymbols:SYMBOLS.length,quotes};
-        quoteCache = {at:Date.now(),data};return data;
+        const available = results.filter(Boolean);
+        if (!available.length) throw new Error('Quotes unavailable');
+        const data = {source:'Yahoo Finance · experimental unofficial integration',fetchedAt:new Date().toISOString(),expectedSymbols:SYMBOLS.length,quotes:available.map(result=>result.quote)};
+        quoteCache = {at:Date.now(),data,scenarioExpiresAt:available.map(result=>result.scenarioExpiresAt)};
+        return quoteCache;
+    }
+    function quoteResponse(snapshot) {
+        const now = Date.now();
+        // Quotes retain their provider timestamp; expired scenarios are suppressed on
+        // every response, including cache hits and slower coalesced provider loads.
+        return {...snapshot.data,quotes:snapshot.data.quotes.map((quote,index)=>
+            quote.estimate30m && now > snapshot.scenarioExpiresAt[index]
+                ? {...quote,estimate30m:null} : quote)};
     }
     app.get('/api/trending-stocks',async (req,res)=>{
         if (!liveData) return res.status(503).json({error:'External data is disabled on this server.'});
-        if (quoteCache && Date.now() - quoteCache.at < 45000) return res.json({...quoteCache.data,cached:true});
+        if (quoteCache && Date.now() - quoteCache.at < 45000) return res.json({...quoteResponse(quoteCache),cached:true});
         try {
             if (!pendingQuotes) pendingQuotes = loadQuotes().finally(()=>pendingQuotes=null);
-            res.json(await pendingQuotes);
+            res.json(quoteResponse(await pendingQuotes));
         } catch (error) {res.status(502).json({error:'Could not retrieve provider quotes. Sample trading is separate.'});}
     });
     app.get(['/css','/style.css'],(req,res)=>res.redirect(308,'/styles.css'));

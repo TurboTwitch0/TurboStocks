@@ -1,5 +1,15 @@
 # Turbo Stocks changes and verification
 
+## Study journal and reliability update — November 30, 2026
+
+- Added a local study journal under **Portfolio** for planning a paper trade, recording evidence and risks, and reviewing the outcome. Each profile and the guest workspace have separate entries. Notes use the existing authoritative browser storage and version 1 backup format. Conflicting edits are rejected while the unsaved draft remains available.
+- Added position concentration with two clearly labeled weights for the largest holding and a link to the shared risks lesson.
+- Daily Update shows quotes and headlines independently and can retry from the dialog. Quote validation suppresses malformed data and expired 30-minute scenarios, including on cached and coalesced responses.
+- Valid backup replacement can recover a corrupt profile list. An empty backup can be restored after explicit confirmation. Startup shows a reload screen if a required script fails, and the offline shell refreshes a single cache entry for each path.
+- Passed clean dependency installation, syntax checks, and **143 automated tests**. The suite covers simulated browser storage and PWA behavior, live local HTTP routes with controlled provider fixtures, and the Vercel and Netlify entry points.
+- Separate Chrome checks confirmed journal save, reload, review, filter, keyboard focus, cross-tab updates, and editor layout at 320 and 390 CSS pixels. A forced startup failure and recovery were checked in Chrome. Synthetic news appeared while quotes were pending and stayed visible when quotes failed. Refresh recovered the quote section. A fresh query-string page reloaded with the test server stopped, and a journal entry saved offline survived a second reload.
+- Physical devices, installed PWA activation across releases, model inference, and OCR downloads were outside this pass. Production check results are visible on the corresponding GitHub commit.
+
 ## Keep navigation and dialog focus usable — November 23, 2026
 
 - Reproduced page shortcuts losing focus to the document after hiding their old page. They now continue at the visible destination, while visible navigation controls retain focus. Profile popups announce their state, focus the first action, and close with Escape or Tab-away.
