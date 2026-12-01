@@ -132,7 +132,7 @@ function validateNotes(value, label) {
     if (!Array.isArray(value) || value.length > 80) throw new Error(`${label} must contain no more than 80 notes.`);
     const fields = new Set(["id", "symbol", "source", "tone", "claim", "createdAt"]), ids = new Set();
     for (const note of value) {
-        if (!plainRecord(note, fields, ["id", "symbol", "source", "tone", "claim", "createdAt"]) || typeof note.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(note.id) || ids.has(note.id) || !supportedSymbol(note.symbol) || typeof note.source !== "string" || !note.source.trim() || note.source.length > 80 || !["bullish", "mixed", "bearish", "unverified"].includes(note.tone) || typeof note.claim !== "string" || !note.claim.trim() || note.claim.length > 600 || !validDate(note.createdAt)) throw new Error(`${label} contains an invalid note.`);
+        if (!plainRecord(note, fields, ["id", "symbol", "source", "tone", "claim", "createdAt"]) || typeof note.id !== "string" || !/^[A-Za-z0-9_-]{1,80}$/.test(note.id) || ids.has(note.id) || !isCommunityTicker(note.symbol) || typeof note.source !== "string" || !note.source.trim() || note.source.length > 80 || !["bullish", "mixed", "bearish", "unverified"].includes(note.tone) || typeof note.claim !== "string" || !note.claim.trim() || note.claim.length > 600 || !validDate(note.createdAt)) throw new Error(`${label} contains an invalid note.`);
         ids.add(note.id);
     }
 }

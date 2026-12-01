@@ -357,9 +357,12 @@ function readWorkspace(name,fallback) {
     if(scoped===null)return !profile?readJSON(name,fallback):fallback;
     try{return JSON.parse(scoped);}catch{return fallback;}
 }
+function isCommunityTicker(symbol) {
+    return typeof symbol === "string" && /^[A-Z][A-Z0-9.-]{0,7}$/.test(symbol);
+}
 function restoreCommunityNotes() {
     const saved=readWorkspace("turboCommunityNotes",[]);
-    communityNotes=Array.isArray(saved)?saved.filter(note=>validRecord(note) && /^[A-Za-z0-9_-]{1,80}$/.test(note.id) && /^[A-Z][A-Z0-9.-]{0,7}$/.test(note.symbol) && typeof note.claim==="string" && typeof note.source==="string" && ["bullish","mixed","bearish","unverified"].includes(note.tone)).slice(0,80).map(note=>({...note,claim:note.claim.slice(0,600),source:note.source.slice(0,80)})):[];
+    communityNotes=Array.isArray(saved)?saved.filter(note=>validRecord(note) && /^[A-Za-z0-9_-]{1,80}$/.test(note.id) && isCommunityTicker(note.symbol) && typeof note.claim==="string" && typeof note.source==="string" && ["bullish","mixed","bearish","unverified"].includes(note.tone)).slice(0,80).map(note=>({...note,claim:note.claim.slice(0,600),source:note.source.slice(0,80)})):[];
 }
 function resetWorkspace() {
     generationEpoch++;
@@ -4425,7 +4428,7 @@ async function handoffMiniToChatGPT() {
 function searchCommunity(source) {
 
     const symbol = $("communitySymbol").value.trim().toUpperCase();
-    if (!/^[A-Z][A-Z0-9.-]{0,7}$/.test(symbol)) {
+    if (!isCommunityTicker(symbol)) {
         $("communitySearchStatus").textContent = "Enter a valid ticker symbol first.";
         return;
     }
@@ -4475,7 +4478,7 @@ function saveCommunityNote(event) {
     const symbol = $("communityClaimSymbol").value.trim().toUpperCase();
     const claim = $("communityClaim").value.trim();
 
-    if (!/^[A-Z][A-Z0-9.-]{0,7}$/.test(symbol) || !claim) return;
+    if (!isCommunityTicker(symbol) || !claim) return;
     const draft={symbol,claim,source:$("communitySource").value,tone:$("communityTone").value};
     return withAppDataLock(() => saveCommunityNoteNow(draft), {scope:"workspace"});
 }

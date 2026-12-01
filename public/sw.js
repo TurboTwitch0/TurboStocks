@@ -1,4 +1,4 @@
-const CACHE = 'turbo-shell-2026-11-30-tutor';
+const CACHE = 'turbo-shell-2026-11-30-backup-repair';
 const SHELL = ['/workspace-store.js', '/bootstrap.js', '/', '/styles.css', '/app.js', '/study-journal.js', '/ui.js', '/paper-engine.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/turbo-mark.svg'];
 self.addEventListener('install', event => {event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));});
 self.addEventListener('activate', event => {event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('turbo-shell-') && key !== CACHE).map(key => caches.delete(key)))));});
