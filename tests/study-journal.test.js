@@ -75,11 +75,55 @@ test("journal conflicts reject stale edits without overwriting another tab", asy
     assert.match(first.element("journalStatus").textContent, /changed in another tab/);
 });
 
+test("journal search combines company names and note text with the review filter", async () => {
+    const h = harness(new Map(), { boot: true });
+    newEntry(h, "Compare order previews");
+    h.element("journalReview").value = "Check the timing of the confirmation.";
+    await save(h);
+    newEntry(h, "Record a different situation");
+    h.element("journalSymbol").value = "NVDA";
+    await save(h);
+    const saved = h.store.get(guestKey);
+    h.element("journalSearch").value = "  aPpLe    TIMING  ";
+    h.run("renderStudyJournal()");
+    assert.match(h.element("journalList").innerHTML, /Compare order previews/);
+    assert.doesNotMatch(h.element("journalList").innerHTML, /different situation/);
+    assert.equal(h.element("journalCount").textContent, "1 shown · 2 total");
+    h.element("journalFilter").value = "open";
+    h.run("renderStudyJournal()");
+    assert.match(h.element("journalList").innerHTML, /No entries match/);
+    h.run("clearJournalFilters()");
+    assert.equal(h.element("journalFilter").value, "all");
+    assert.equal(h.element("journalSearch").value, "");
+    assert.equal(h.element("journalCount").textContent, "2 shown · 2 total");
+    assert.equal(h.context.document.activeElement, h.element("journalSearch"));
+    assert.equal(h.store.get(guestKey), saved);
+});
+
+test("stock shortcut prefills a new entry without overwriting an open draft", () => {
+    const h = harness(new Map(), { boot: true });
+    h.run('openStock("NVDA")');
+    assert.match(h.element("stockDetail").innerHTML, /startStockJournalEntry\('NVDA'\)/);
+    h.run('startStockJournalEntry("NVDA")');
+    assert.equal(h.element("portfolio-page").classList.contains("active"), true);
+    assert.equal(h.element("journalForm").hidden, false);
+    assert.equal(h.element("journalSymbol").value, "NVDA");
+    assert.equal(h.context.document.activeElement, h.element("journalQuestion"));
+    h.element("journalQuestion").value = "Keep my draft";
+    h.run('startStockJournalEntry("AAPL")');
+    assert.equal(h.element("journalQuestion").value, "Keep my draft");
+    assert.equal(h.element("journalSymbol").value, "NVDA");
+    assert.match(h.element("journalStatus").textContent, /Save or cancel/);
+    assert.equal(h.store.has(guestKey), false);
+    assert.equal(h.run("account.history.length"), 0);
+});
+
 test("journal entries are scoped to the current profile and included in validated backups", async () => {
     const h = harness(new Map(), { boot: true });
     newEntry(h, "Guest study");
     await save(h);
     newEntry(h, "Unfinished guest draft");
+    h.element("journalSearch").value = "guest-only query";
     h.run('setAuthMode("signup")');
     h.element("profileName").value = "Journal fixture";
     h.element("profileEmail").value = "journal@example.test";
@@ -87,6 +131,7 @@ test("journal entries are scoped to the current profile and included in validate
     h.element("profilePassword2").value = "fixture-password";
     await h.run("submitAuth()");
     assert.equal(h.element("journalForm").hidden, true);
+    assert.equal(h.element("journalSearch").value, "");
     assert.doesNotMatch(h.element("journalList").innerHTML, /Guest study/);
     newEntry(h, "Profile study");
     await save(h);

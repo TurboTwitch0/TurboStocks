@@ -27,7 +27,7 @@ test('offline shell requests with query parameters use the current release cache
   assert.equal((await response).offline,true);
  }
  assert.deepEqual(lookups,['/','/app.js','/styles.css']);
- assert.ok(opened.every(name=>name==='turbo-shell-2026-11-30-backup-repair'));
+ assert.ok(opened.every(name=>name==='turbo-shell-journal-search'));
 });
 test('successful query-string shell refreshes replace the canonical offline copy while HTTP failures preserve it', async () => {
  const handlers={},stored=new Map(),fetched=[],written=[];
@@ -72,6 +72,6 @@ test('release service worker uses a fresh cache and removes prior Turbo Stocks s
   caches:{keys:async()=>['turbo-shell-v1.3.1','turbo-shell-v1.3.2','other-app-cache','turbo-shell-v1.3.3','turbo-shell-v1.6.1-search-dialog','turbo-shell-v1.6.1-mobile-data','turbo-shell-v1.6.1-safe-saves','turbo-shell-v1.6.1-quiz-presentation','turbo-shell-v1.6.1-authority','turbo-shell-v1.6.1-dialog-focus','turbo-shell-v1.6.1-watchlist-focus','turbo-shell-2026-11-30-journal','turbo-shell-2026-11-30-tutor','turbo-shell-2026-11-30-backup-repair'],delete:async key=>deleted.push(key)}});
  vm.runInContext(fs.readFileSync('public/sw.js','utf8'),context);
  let pending;handlers.activate({waitUntil:promise=>pending=promise});await pending;
- assert.deepEqual(deleted,['turbo-shell-v1.3.1','turbo-shell-v1.3.2','turbo-shell-v1.3.3','turbo-shell-v1.6.1-search-dialog','turbo-shell-v1.6.1-mobile-data','turbo-shell-v1.6.1-safe-saves','turbo-shell-v1.6.1-quiz-presentation','turbo-shell-v1.6.1-authority','turbo-shell-v1.6.1-dialog-focus','turbo-shell-v1.6.1-watchlist-focus','turbo-shell-2026-11-30-journal','turbo-shell-2026-11-30-tutor']);
+ assert.deepEqual(deleted,['turbo-shell-v1.3.1','turbo-shell-v1.3.2','turbo-shell-v1.3.3','turbo-shell-v1.6.1-search-dialog','turbo-shell-v1.6.1-mobile-data','turbo-shell-v1.6.1-safe-saves','turbo-shell-v1.6.1-quiz-presentation','turbo-shell-v1.6.1-authority','turbo-shell-v1.6.1-dialog-focus','turbo-shell-v1.6.1-watchlist-focus','turbo-shell-2026-11-30-journal','turbo-shell-2026-11-30-tutor','turbo-shell-2026-11-30-backup-repair']);
 });
 

@@ -795,14 +795,19 @@
             </fieldset>
         </form>
         <div class="journal-toolbar">
-            <label for="journalFilter">Show entries</label>
-            <select id="journalFilter" onchange="renderStudyJournal()">
-                <option value="all">All entries</option>
-                <option value="open">To review</option>
-                <option value="reviewed">Reviewed</option>
-            </select>
-            <p id="journalCount" class="small"></p>
+            <label class="journal-search">Search journal
+                <input id="journalSearch" type="search" maxlength="120" placeholder="Company, ticker, or keywords" oninput="renderStudyJournal()">
+            </label>
+            <label>Show entries
+                <select id="journalFilter" onchange="renderStudyJournal()">
+                    <option value="all">All entries</option>
+                    <option value="open">To review</option>
+                    <option value="reviewed">Reviewed</option>
+                </select>
+            </label>
+            <button type="button" class="secondary" onclick="clearJournalFilters()">Clear filters</button>
         </div>
+        <p id="journalCount" class="small journal-count" role="status" aria-atomic="true"></p>
         <div id="journalList" class="journal-list"></div>
     </section>
 

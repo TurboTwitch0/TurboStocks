@@ -1,5 +1,11 @@
 # Turbo Stocks changes and verification
 
+## Find and start study journal entries
+
+- Added journal search across company names, tickers, and entry text. Search and review status work together. Clearing the filters returns keyboard focus to search, and switching profiles clears the previous profile’s query.
+- **Study in journal** in Markets opens a draft with the company selected. If a draft is already open, the shortcut takes you back to it and keeps its contents.
+- Syntax checks and all **155 tests** passed. Chrome confirmed keyboard navigation, company prefill, draft preservation, search and review filtering, and layout at 390 CSS pixels. The service worker cache change passed automated checks.
+
 ## Tutor follow-ups and quiz coaching — November 30, 2026
 
 - “Another example?” follows the nearest supported study question. Topic matching uses whole words and phrases, so ordinary words no longer trigger unrelated short acronyms. Added second worked examples for common topics.

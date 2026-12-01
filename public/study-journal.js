@@ -37,6 +37,15 @@ function journalStatus(message) {
     $("journalStatus").textContent = message;
 }
 
+function journalEntryMatches(entry, filter, terms) {
+    const reviewed = Boolean(entry.review.trim());
+    if ((filter === "reviewed" && !reviewed) || (filter === "open" && reviewed)) return false;
+    if (!terms.length) return true;
+    const company = entry.symbol ? stocks[entry.symbol].name : "General market study";
+    const searchText = [entry.symbol, company, entry.question, entry.plan, entry.risk, entry.review].join(" ").toLowerCase();
+    return terms.every(term => searchText.includes(term));
+}
+
 function renderStudyJournal() {
     const list = $("journalList");
     if (!list) return;
@@ -56,10 +65,12 @@ function renderStudyJournal() {
     if ($("journalStatus").textContent === JOURNAL_RECOVERY_MESSAGE) journalStatus("");
     $("journalNew").disabled = journalSaving;
     const filter = $("journalFilter").value;
-    const shown = entries.filter(entry => filter === "reviewed" ? entry.review.trim() : filter === "open" ? !entry.review.trim() : true);
-    $("journalCount").textContent = `${shown.length} shown · ${entries.length} total`;
+    const terms = $("journalSearch").value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    const shown = entries.filter(entry => journalEntryMatches(entry, filter, terms));
+    const count = `${shown.length} shown · ${entries.length} total`;
+    if ($("journalCount").textContent !== count) $("journalCount").textContent = count;
     if (!shown.length) {
-        list.innerHTML = `<p class="empty-state">${entries.length ? "No entries match this filter." : "No journal entries yet. Add a question and a plan to get started."}</p>`;
+        list.innerHTML = `<p class="empty-state">${entries.length ? "No entries match. Try different keywords or clear the filters." : "No journal entries yet. Add a question and a plan to get started."}</p>`;
         if (focusedEntry) $("journalFilter").focus({ preventScroll: true });
         return;
     }
@@ -80,10 +91,24 @@ function renderStudyJournal() {
     }
 }
 
+function clearJournalFilters() {
+    $("journalSearch").value = "";
+    $("journalFilter").value = "all";
+    renderStudyJournal();
+    $("journalSearch").focus();
+}
+
 function goToStudyJournal() {
     const title = $("journalTitle");
     title.closest(".journal-card")?.scrollIntoView({ block: "start", behavior: "instant" });
     title.focus({ preventScroll: true });
+}
+
+function startStockJournalEntry(symbol) {
+    if (!Object.hasOwn(stocks, symbol)) return;
+    showPage("portfolio");
+    goToStudyJournal();
+    startJournalEntry(undefined, symbol);
 }
 
 function cancelJournalEntry(restoreFocus = true) {
@@ -108,6 +133,7 @@ function refreshStudyJournal() {
         journalScope = scope;
         cancelJournalEntry(false);
         $("journalFilter").value = "all";
+        $("journalSearch").value = "";
         journalStatus("");
         if (focusWasInJournal) $("journalTitle").focus({ preventScroll: true });
         $("journalList").replaceChildren();
@@ -115,7 +141,7 @@ function refreshStudyJournal() {
     renderStudyJournal();
 }
 
-function startJournalEntry(id) {
+function startJournalEntry(id, initialSymbol = "") {
     if (journalSaving) return;
     const form = $("journalForm");
     if (!form.hidden) {
@@ -134,7 +160,7 @@ function startJournalEntry(id) {
     journalEditing = entry;
     $("journalFormTitle").textContent = entry ? "Edit or review entry" : "New journal entry";
     $("journalDelete").hidden = !entry;
-    $("journalSymbol").value = entry?.symbol ?? "";
+    $("journalSymbol").value = entry?.symbol ?? initialSymbol;
     for (const field of Object.keys(JOURNAL_FIELDS)) {
         $(`journal${field[0].toUpperCase() + field.slice(1)}`).value = entry?.[field] ?? "";
     }
