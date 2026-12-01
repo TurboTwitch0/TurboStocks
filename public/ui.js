@@ -111,8 +111,21 @@ function validateUsers(users) {
 
 function validateChat(value, label) {
     if (!Array.isArray(value) || value.length > 40) throw new Error(`${label} must contain no more than 40 messages.`);
-    const fields = new Set(["role", "content"]);
-    for (const item of value) if (!plainRecord(item, fields, ["role", "content"]) || !["user", "assistant"].includes(item.role) || typeof item.content !== "string" || item.content.length > 12000) throw new Error(`${label} contains an invalid message.`);
+    const fields = new Set(["role", "content", "mode", "sources"]);
+    const sourceFields = new Set(["title", "link", "publishedAt"]);
+    for (const item of value) {
+        if (!plainRecord(item, fields, ["role", "content"]) || !["user", "assistant"].includes(item.role) ||
+            typeof item.content !== "string" || item.content.length > 12000 ||
+            (item.mode !== undefined && (item.role !== "assistant" || typeof item.mode !== "string" || !Object.hasOwn(TUTOR_MODE_LABELS,item.mode)))) {
+            throw new Error(`${label} contains an invalid message.`);
+        }
+        if (item.sources !== undefined && (item.mode !== "guide-news" || !Array.isArray(item.sources) || item.sources.length > 4 ||
+            item.sources.some(source => !plainRecord(source, sourceFields, ["title", "link"]) ||
+                !cleanTutorSource(source) || source.title.length > 200 || (source.publishedAt !== undefined &&
+                    (typeof source.publishedAt !== "string" || source.publishedAt.length > 48 || !Number.isFinite(Date.parse(source.publishedAt))))))) {
+            throw new Error(`${label} contains an invalid source link.`);
+        }
+    }
 }
 
 function validateNotes(value, label) {

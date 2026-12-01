@@ -1,5 +1,14 @@
 # Turbo Stocks changes and verification
 
+## Tutor follow-ups and quiz coaching — November 30, 2026
+
+- “Another example?” follows the nearest supported study question. Topic matching uses whole words and phrases, so ordinary words no longer trigger unrelated short acronyms. Added second worked examples for common topics.
+- Practice quizzes grade explicit choices such as “A” or “I choose B,” preserve the active question through an unrelated study request, and support repeating or cancelling it. Quiz answers go through the study guide even when the on-device model is enabled.
+- Teaching prompts avoid the news endpoint. Timely questions can show linked headlines, and requests for a price or prediction receive educational guidance. Provider text remains separate from model prompts.
+- Answer labels reflect what actually finished, including local model failures that fall back to the guide. Saved chats retain validated labels and up to four source links per reply. Older chats stay readable. The optional model receives a shorter history and prioritizes the latest question.
+- Passed syntax checks and all **150 automated tests**, including seven new tutor regressions. Rendered Chrome verified the worked follow-up, a quiz and unrelated question in one conversation, labelled headline links after reload, and the 390-pixel quick tutor. News was supplied by a synthetic server fixture. GPU model behavior was tested with a stub.
+- The first release’s browser upgrade check also preserved a fractional paper order, its history, and the cash balance with the preview server stopped.
+
 ## Study journal and reliability update — November 30, 2026
 
 - Added a local study journal under **Portfolio** for planning a paper trade, recording evidence and risks, and reviewing the outcome. Each profile and the guest workspace have separate entries. Notes use the existing authoritative browser storage and version 1 backup format. Conflicting edits are rejected while the unsaved draft remains available.

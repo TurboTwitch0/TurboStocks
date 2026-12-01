@@ -1269,6 +1269,8 @@
 
                 <textarea
                     id="aiInput"
+                    aria-label="Ask Turbo Tutor"
+                    maxlength="4000"
                     placeholder="Ask about P/E, EPS, RSI, risk..."
                     onkeydown="aiEnter(event)"
                 ></textarea>
@@ -1324,6 +1326,7 @@
             <button class="secondary" type="button" onclick="openInChatGPT()">Continue in ChatGPT ↗</button>
             <p class="small">Opens ChatGPT separately and copies your draft prompt. Upload chart images there manually; nothing is sent automatically. ChatGPT sign-in and plan limits are separate.</p>
             <p id="chatGPTStatus" class="small" role="status" aria-live="polite"></p>
+            <button type="button" class="secondary" onclick="askNova('Find current market headlines.')">Find market headlines</button>
 
             <button
                 onclick="askNova(
@@ -1632,7 +1635,7 @@
         <div class="mini-tutor-head">
             <div>
                 <strong>Turbo Tutor</strong>
-                <span>On-device AI · no API key</span>
+                <span>Study guide · optional local AI</span>
             </div>
             <button type="button" class="icon-btn" aria-label="Close quick tutor" onclick="toggleMiniTutor(false)">×</button>
         </div>
