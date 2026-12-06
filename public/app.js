@@ -2601,14 +2601,14 @@ function openLesson(id) {
                     .map(
                         (question,index) => `
 
-                        <div class="quiz-question">
+                        <fieldset class="quiz-question">
 
-                            <h4>
+                            <legend>
                                 ${index + 1}.
                                 ${escapeHTML(
                                     question.question
                                 )}
-                            </h4>
+                            </legend>
 
                             <div class="quiz-choices">
 
@@ -2638,7 +2638,7 @@ function openLesson(id) {
 
                             </div>
 
-                        </div>
+                        </fieldset>
                     `
                     )
                     .join("")
@@ -2653,7 +2653,7 @@ function openLesson(id) {
                 Submit Quiz
             </button>
 
-            <div id="quizResult"></div>
+            <div id="quizResult" role="status" aria-atomic="true"></div>
         `;
 
     $("quizSubmit").disabled=false;
@@ -2681,6 +2681,7 @@ function submitQuiz() {
     const submission={presentation:lessonPresentation,actor:profile?.email || null};
     currentQuizSubmission=submission;
     const button=$("quizSubmit");
+    const submittedWithFocus = document.activeElement === button;
     if(button){button.disabled=true;button.textContent="Saving quiz…";}
     const ownsPresentation=()=>currentQuizSubmission===submission && lessonPresentation===submission.presentation && selectedLesson?.id===lesson.id;
     const view={
@@ -2692,8 +2693,11 @@ function submitQuiz() {
     };
     const finish=()=>{
         if(!ownsPresentation())return;
+        const restoreFocus = submittedWithFocus && view.isCurrent() &&
+            getTopDialog()?.id === "lessonModal" && document.activeElement === document.body;
         currentQuizSubmission=null;
         if(button){button.disabled=false;button.textContent="Submit Quiz";}
+        if (restoreFocus) button.focus({ preventScroll: true });
     };
     return withAppDataLock(()=>submitQuizNow(lesson,answers,view),{onSettled:finish,onError:view.error});
 }

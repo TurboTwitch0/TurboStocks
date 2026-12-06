@@ -549,3 +549,19 @@ test('Escape from the focused tutor takes priority over an open mobile More menu
     assert.equal(h.element('mobileMoreMenu').hidden,false);
     assert.equal(h.context.document.activeElement,h.element('miniTutorLauncher'));
 });
+
+test('lesson answers belong to a named question group and saved feedback is announced', async () => {
+    const h = harness(new Map(), { boot: true });
+    const lesson = h.run('lessons[0]');
+    h.run('openLesson(lessons[0].id)');
+    const quiz = h.element('quizArea').innerHTML;
+    assert.match(quiz, /<fieldset class="quiz-question">\s*<legend>\s*1\./);
+    assert.match(quiz, /What does owning a share generally represent\?/);
+    assert.match(quiz, /<\/legend>\s*<div class="quiz-choices">/);
+    assert.match(quiz, /<div id="quizResult" role="status" aria-atomic="true"><\/div>/);
+    h.context.document.querySelector = () => ({ value: String(lesson.quiz[0].answer) });
+    await h.run('submitQuiz()');
+    assert.match(h.element('quizResult').innerHTML, /Lesson complete!/);
+    assert.equal(h.run('lessonProgress[lessons[0].id].percent'), 100);
+    assert.equal(h.run('account.history.length'), 0);
+});

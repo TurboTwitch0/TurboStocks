@@ -285,3 +285,34 @@ test('an old quiz completion cannot release a newer presentation’s pending sub
     assert.equal(h.element('quizSubmit').disabled,false);assert.match(h.element('quizResult').textContent,/Saved progress changed/);
     assert.equal(h.run(`lessonProgress[${JSON.stringify(lesson.id)}].percent`),100);
 });
+
+test('quiz submission restores the focused submit after a delayed save blurs it', async () => {
+    const h = harness(new Map(), { boot: true });
+    answerLesson(h);
+    const requested = delayedLock(h);
+    h.element('quizSubmit').focus();
+    const pending = h.run('submitQuiz()');
+    h.context.document.activeElement = h.context.document.body;
+    requested().grant();
+    await pending;
+    assert.equal(h.context.document.activeElement, h.element('quizSubmit'));
+    assert.equal(h.element('quizSubmit').disabled, false);
+});
+
+test('a delayed quiz save does not take focus from a chosen control or newer dialog', async () => {
+    for (const newerDialog of [false, true]) {
+        const h = harness(new Map(), { boot: true });
+        answerLesson(h);
+        const requested = delayedLock(h);
+        h.element('quizSubmit').focus();
+        const pending = h.run('submitQuiz()');
+        if (newerDialog) {
+            h.run('showDialog("authModal")');
+            h.context.document.activeElement = h.context.document.body;
+        } else h.element('lessonTitle').focus();
+        const chosenFocus = h.context.document.activeElement;
+        requested().grant();
+        await pending;
+        assert.equal(h.context.document.activeElement, chosenFocus);
+    }
+});

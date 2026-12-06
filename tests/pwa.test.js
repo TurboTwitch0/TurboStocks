@@ -27,7 +27,7 @@ test('offline shell requests with query parameters use the current release cache
   assert.equal((await response).offline,true);
  }
  assert.deepEqual(lookups,['/','/app.js','/styles.css']);
- assert.ok(opened.every(name=>name==='turbo-shell-journal-search'));
+ assert.ok(opened.every(name=>name==='turbo-shell-quiz-semantics'));
 });
 test('successful query-string shell refreshes replace the canonical offline copy while HTTP failures preserve it', async () => {
  const handlers={},stored=new Map(),fetched=[],written=[];
