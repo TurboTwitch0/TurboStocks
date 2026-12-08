@@ -5,7 +5,8 @@
   "main": "backend.js",
   "scripts": {
     "start": "node backend.js",
-    "check": "node --check backend.js && node --check index.js && node --check netlify/functions/api.js && node --check public/app.js && node --check public/paper-engine.js && node --check public/ui.js && node --check public/sw.js && node --check public/workspace-store.js && node --check public/bootstrap.js && node --check public/study-journal.js",
+    "build:vendor": "node scripts/build-vendor.mjs",
+    "check": "node --check backend.js && node --check index.js && node --check netlify/functions/api.js && node --check public/app.js && node --check public/paper-engine.js && node --check public/ui.js && node --check public/sw.js && node --check public/workspace-store.js && node --check public/bootstrap.js && node --check public/study-journal.js && node --check public/study-chart.js && node --check public/trade-history.js && node --check scripts/build-vendor.mjs",
     "test": "node --test tests/*.test.js"
   },
   "engines": {
@@ -15,6 +16,10 @@
     "express": "^4.21.2",
     "rss-parser": "^3.13.0",
     "serverless-http": "^3.2.0"
+  },
+  "devDependencies": {
+    "@tanstack/virtual-core": "3.19.17",
+    "esbuild": "0.28.2",
+    "lightweight-charts": "5.3.0"
   }
 }
-

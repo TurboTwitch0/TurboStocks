@@ -7,7 +7,7 @@ try{
  // Keep the app inert until the authoritative migration settles, including its
  // supported read-only fallback. A timer must not race a late storage migration.
  await window.workspaceAuthority.initialize();
- for(const src of ['/paper-engine.js','/app.js','/study-journal.js','/ui.js'])await load(src);
+ for(const src of ['/paper-engine.js','/study-chart.js','/app.js','/study-journal.js','/ui.js'])await load(src);
  hideNotice();
  document.body.inert=false;
 }catch{

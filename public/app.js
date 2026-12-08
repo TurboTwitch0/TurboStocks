@@ -1100,6 +1100,7 @@ function showPage(page) {
 
             if (page === "portfolio") {
                 renderPortfolio();
+                updateOrderStudyChart();
             }
 
             if (page === "learn") {
@@ -1434,6 +1435,7 @@ function prepareStockOrder(symbol, side) {
     if (side === "SELL" && !position) return;
     showPage("portfolio");
     $("orderSymbol").value = symbol;
+    updateOrderStudyChart();
     $("orderSide").value = side;
     $("orderShares").value = side === "SELL" ? String(Math.min(1, position.shares)) : "1";
     const form = $("paperOrderForm");
@@ -1442,9 +1444,14 @@ function prepareStockOrder(symbol, side) {
     $("orderStatus").textContent = `${symbol} ${side.toLowerCase()} order prepared at the fixed sample price. Review the order to see the preview before confirming.`;
 }
 
+function updateOrderStudyChart() {
+    window.StudyChart?.setStock("orderStudyChart", stocks[$("orderSymbol")?.value]);
+}
+
 function renderStockDetail() {
     const stock=stocks[currentSymbol], box=$("stockDetail");
     if(!stock||!box)return;
+    window.StudyChart?.setStock("marketStudyChart", stock);
     const active = document.activeElement;
     const action = box.dataset.symbol === currentSymbol && box.contains(active) ? active.dataset.stockAction : null;
     box.dataset.symbol = currentSymbol;
@@ -2331,16 +2338,27 @@ function resetPaperAccountNow() {
 }
 
 
-function getFilteredTradeHistory() {
+const TRADE_HISTORY_PAGE_SIZE = 40;
+let tradeHistoryState;
+let tradeHistoryMode = "scroll";
+let tradeHistoryModule;
+let tradeHistoryScrollFailed = false;
+
+function readTradeHistoryFilters() {
     const query = ($("historyFilter")?.value || "").trim().toLowerCase();
     const side = $("historySideFilter")?.value || "all";
     const from = $("historyFromFilter")?.value || "";
     const through = $("historyToFilter")?.value || "";
+    return { query, side, from, through };
+}
+
+function getFilteredTradeHistory({ query, side, from, through } = readTradeHistoryFilters()) {
     const fromTime = from ? new Date(`${from}T00:00:00`).getTime() : -Infinity;
     let throughTime = Infinity;
     if (through) {
         const end = new Date(`${through}T00:00:00`);
-        if (Number.isFinite(end.getTime())) { end.setDate(end.getDate() + 1); throughTime = end.getTime(); }
+        end.setDate(end.getDate() + 1);
+        throughTime = end.getTime();
     }
     if (from && !Number.isFinite(fromTime)) return [];
     if (through && !Number.isFinite(throughTime)) return [];
@@ -2362,59 +2380,106 @@ function clearTradeHistoryFilters() {
     renderTradeHistory();
 }
 
+function tradeHistoryRowContent(trade) {
+    return `<strong>${escapeHTML(trade.side)}</strong>
+        <span>${escapeHTML(trade.symbol)}</span>
+        <span>${escapeHTML(trade.shares)} shares</span>
+        <span>${money(trade.price)}</span>
+        <small>${escapeHTML(trade.timestamp ? new Date(trade.timestamp).toLocaleString() : "Legacy trade · no timestamp")}</small>`;
+}
+
+function tradeHistoryPageCount(state) {
+    return Math.ceil(state.trades.length / TRADE_HISTORY_PAGE_SIZE);
+}
+
+function renderTradeHistoryPage(box, state) {
+    const { trades, page } = state;
+    const pageCount = tradeHistoryPageCount(state);
+    const first = page * TRADE_HISTORY_PAGE_SIZE;
+    const end = Math.min(first + TRADE_HISTORY_PAGE_SIZE, trades.length);
+    $("historyPagination").hidden = pageCount <= 1;
+    $("historyPreviousPage").disabled = page === 0;
+    $("historyNextPage").disabled = page + 1 >= pageCount;
+    $("historyPageNumber").textContent = `Page ${page + 1} of ${pageCount}`;
+    $("tradeHistorySummary").textContent = pageCount > 1
+        ? `Showing ${first + 1}–${end} of ${trades.length} matching trades (${state.source.length} total).`
+        : `Showing ${trades.length} of ${state.source.length} trades.`;
+    const rows = trades.slice(first, end).map((trade, index) =>
+        `<div class="history-row" role="listitem" aria-posinset="${first + index + 1}" aria-setsize="${trades.length}">${tradeHistoryRowContent(trade)}</div>`
+    );
+    box.innerHTML = `<div class="trade-history-list" role="list" aria-label="Matching trades">${rows.join("")}</div>`;
+}
+
+function stepTradeHistory(direction) {
+    const state = tradeHistoryState;
+    if (!state || tradeHistoryPageCount(state) <= 1) return;
+    const previous = $("historyPreviousPage");
+    const next = $("historyNextPage");
+    const focused = document.activeElement;
+    tradeHistoryMode = "pages";
+    state.page = Math.min(Math.max(0, state.page + direction), tradeHistoryPageCount(state) - 1);
+    renderTradeHistory();
+    if (focused === previous && previous.disabled) next.focus({ preventScroll: true });
+    if (focused === next && next.disabled) previous.focus({ preventScroll: true });
+}
+
+function changeTradeHistoryView(mode) {
+    tradeHistoryMode = mode === "pages" ? "pages" : "scroll";
+    renderTradeHistory();
+}
+
 function renderTradeHistory() {
-
-    const box =
-        $("tradeHistory");
-
+    const box = $("tradeHistory");
     if (!box) return;
 
+    const filters = readTradeHistoryFilters();
+    const filterKey = JSON.stringify(filters);
+    if (tradeHistoryState?.source !== account.history || tradeHistoryState.filterKey !== filterKey) {
+        tradeHistoryState?.dispose?.();
+        tradeHistoryState = { source: account.history, filterKey, trades: getFilteredTradeHistory(filters), page: 0 };
+    }
+    const state = tradeHistoryState;
+    const longHistory = tradeHistoryPageCount(state) > 1;
+    const browserSupportsScroll = typeof window.ResizeObserver === "function";
+    const canScroll = longHistory && browserSupportsScroll && !tradeHistoryScrollFailed;
+    const wantsScroll = canScroll && tradeHistoryMode === "scroll";
+    const mode = $("historyViewMode");
+    const viewStatus = $("historyViewStatus");
+    $("historyViewControls").hidden = !longHistory || !browserSupportsScroll;
+    $("historyScrollOption").disabled = tradeHistoryScrollFailed;
+    mode.value = wantsScroll ? "scroll" : "pages";
 
-    const summary = $("tradeHistorySummary");
-    if (!account.history.length) {
-        if (summary) summary.textContent = "0 trades recorded.";
-        box.innerHTML = "<p class='small'>No trades yet.</p>";
+    if (state.dispose) {
+        if (wantsScroll) return;
+        state.dispose();
+        state.dispose = null;
+    }
+    if (!state.trades.length) {
+        $("historyPagination").hidden = true;
+        $("tradeHistorySummary").textContent = state.source.length ? `Showing 0 of ${state.source.length} trades.` : "0 trades recorded.";
+        box.innerHTML = state.source.length
+            ? "<p class='empty-state'>No trades match these filters. Adjust a filter or clear them to see your full history.</p>"
+            : "<p class='small'>No trades yet.</p>";
         return;
     }
-    const trades = getFilteredTradeHistory();
-    if (summary) summary.textContent = `Showing ${trades.length} of ${account.history.length} trades.`;
-    if(!trades.length){box.innerHTML="<p class='empty-state'>No trades match these filters. Adjust a filter or clear them to see your full history.</p>";return;}
-    box.innerHTML =
-        trades
-            .map(trade => {
-
-                return `
-                    <div class="history-row">
-
-                        <strong>
-                            ${escapeHTML(
-                                trade.side
-                            )}
-                        </strong>
-
-                        <span>
-                            ${escapeHTML(
-                                trade.symbol
-                            )}
-                        </span>
-
-                        <span>
-                            ${trade.shares} shares
-                        </span>
-
-                        <span>
-                            ${money(
-                                trade.price
-                            )}
-                        </span>
-                        <small>${escapeHTML(trade.timestamp ? new Date(trade.timestamp).toLocaleString() : "Legacy trade · no timestamp")}</small>
-
-                    </div>
-                `;
-
-            })
-            .join("");
-
+    renderTradeHistoryPage(box, state);
+    viewStatus.textContent = tradeHistoryScrollFailed ? "Scrollable list unavailable. Browse by page." : "";
+    if (!wantsScroll || !document.querySelector("#portfolio-page.active")) return;
+    viewStatus.textContent = "Loading the scrollable list. You can browse by page while it loads.";
+    if (state.mounting) return;
+    state.mounting = true;
+    tradeHistoryModule ??= import("./trade-history.js");
+    tradeHistoryModule.then(({ mountTradeHistory }) => {
+        if (tradeHistoryState !== state || account.history !== state.source || tradeHistoryMode !== "scroll" ||
+            !document.querySelector("#portfolio-page.active")) return;
+        state.dispose = mountTradeHistory(box, state.trades, tradeHistoryRowContent);
+        $("historyPagination").hidden = true;
+        $("tradeHistorySummary").textContent = `${state.trades.length} matching trades (${state.source.length} total).`;
+        viewStatus.textContent = "Focus the list and use arrow keys or Page Up and Page Down to scroll.";
+    }).catch(() => {
+        tradeHistoryScrollFailed = true;
+        if (tradeHistoryState === state) renderTradeHistory();
+    }).finally(() => { state.mounting = false; });
 }
 
 
@@ -4634,6 +4699,7 @@ async function generateCopyrightManifest() {
 function toggleTheme() {
 
     document.body.classList.toggle("light");
+    window.StudyChart?.refreshTheme();
 
     const theme=document.body.classList.contains("light")?"light":"dark";
     const saving=withAppDataLock(() => setLocal("novaTheme",theme), {scope:"none",onError:error=>reportStorage(`Theme changed for this tab, but was not saved: ${error.message}`)});
@@ -4793,6 +4859,8 @@ onDocumentReady(
                 option.textContent = `${stock.symbol} · ${stock.name} · ${money(stock.price)} sample`;
                 orderSymbol.appendChild(option);
             });
+            orderSymbol.addEventListener("change", updateOrderStudyChart);
+            updateOrderStudyChart();
             $("paperOrderForm")?.addEventListener("submit", submitPaperOrder);
         }
 

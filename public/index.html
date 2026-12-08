@@ -411,6 +411,12 @@
 
         <div class="card chart-card">
 
+            <div id="stockDetail" class="stock-detail" aria-live="polite"></div>
+
+            <details id="marketStudyChart" class="study-chart">
+                <summary>Simulated study chart <span data-study-symbol></span></summary>
+            </details>
+
             <div class="chart-head">
 
                 <div>
@@ -420,7 +426,7 @@
                     </strong>
 
                     <span id="chartHint">
-                        Advanced chart
+                        External market chart
                     </span>
 
                 </div>
@@ -433,7 +439,7 @@
 
             </div>
 
-            <p class="chart-context-note">Chart follows the selected company above. TradingView supplies separate external chart data; paper orders use fixed educational sample prices. The chart cannot change the order symbol.</p>
+            <p class="chart-context-note">TradingView supplies this external chart. Paper orders use the fixed educational sample price shown above.</p>
 
             <div
                 id="advancedChart"
@@ -441,8 +447,6 @@
                 role="region"
                 aria-label="TradingView chart for the selected company"
             ></div>
-            <div id="stockDetail" class="stock-detail" aria-live="polite"></div>
-
         </div>
 
 
@@ -452,7 +456,7 @@
                 Symbols
             </h3>
 
-            <p class="small">Fixed sample prices; charts use separate provider data.</p><div id="stockList"></div>
+            <p class="small">Prices in this list are fixed educational samples.</p><div id="stockList"></div>
 
         </aside>
 
@@ -731,6 +735,9 @@
         </form>
 
         <p id="orderStatus" class="small" role="status" aria-live="polite"></p>
+        <details id="orderStudyChart" class="study-chart">
+            <summary>Simulated study chart <span data-study-symbol></span></summary>
+        </details>
         <button class="secondary" type="button" onclick="resetPaperAccount()">Reset paper account</button>
     </div>
 
@@ -818,8 +825,9 @@
         </h3>
 
         <div class="history-tools">
-            <label for="historyFilter">Filter trades</label>
-            <input id="historyFilter" type="search" placeholder="Symbol or buy/sell" oninput="renderTradeHistory()">
+            <label for="historyFilter">Filter trades
+                <input id="historyFilter" type="search" placeholder="Symbol or buy/sell" oninput="renderTradeHistory()">
+            </label>
             <label for="historySideFilter">Action
                 <select id="historySideFilter" onchange="renderTradeHistory()">
                     <option value="all">All trades</option>
@@ -838,6 +846,20 @@
         </div>
         <p id="tradeHistorySummary" class="small" role="status" aria-live="polite"></p>
         <p id="historyExportStatus" class="small" role="status" aria-live="polite"></p>
+        <div id="historyViewControls" class="history-view-controls" hidden>
+            <label for="historyViewMode">History view
+                <select id="historyViewMode" onchange="changeTradeHistoryView(this.value)">
+                    <option value="scroll" id="historyScrollOption">Scrollable list</option>
+                    <option value="pages">Pages</option>
+                </select>
+            </label>
+            <p id="historyViewStatus" class="small" role="status"></p>
+        </div>
+        <nav id="historyPagination" class="history-pagination" aria-label="Trade history pages" hidden>
+            <button id="historyPreviousPage" type="button" class="secondary" onclick="stepTradeHistory(-1)">Previous page</button>
+            <span id="historyPageNumber" class="small"></span>
+            <button id="historyNextPage" type="button" class="secondary" onclick="stepTradeHistory(1)">Next page</button>
+        </nav>
         <div id="tradeHistory"></div>
         <button type="button" onclick="exportLocalBackup()">Export browser backup</button>
         <label class="backup-import" for="backupImportFile">Import browser backup
@@ -1408,6 +1430,7 @@
             <h3>Attributions</h3>
             <ul class="attribution-list">
                 <li><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> supplies embedded charts, market widgets, and their displayed market content. Their marks and data remain theirs; widget terms and attributions apply.</li>
+                <li>TradingView Lightweight Charts™ draws the simulated study charts. <a href="/vendor/lightweight-charts.NOTICE.txt">Lightweight Charts attribution notice</a></li>
                 <li><a href="https://webllm.mlc.ai/" target="_blank" rel="noopener noreferrer">WebLLM</a> runs the local model runtime; <a href="https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC" target="_blank" rel="noopener noreferrer">Qwen2.5 model files</a> are provided separately under their published terms.</li>
                 <li><a href="https://fonts.google.com/specimen/DM+Sans" target="_blank" rel="noopener noreferrer">DM Sans</a> and <a href="https://fonts.google.com/specimen/Space+Grotesk" target="_blank" rel="noopener noreferrer">Space Grotesk</a> are loaded from Google Fonts; font licenses remain with their authors.</li>
                 <li>News, discussion posts, logos, and other external materials remain the property of their publishers or owners.</li>
@@ -1657,6 +1680,33 @@
     </section>
     <button id="miniTutorLauncher" class="mini-tutor-launcher" type="button" aria-expanded="false" aria-controls="miniTutorPanel" onclick="toggleMiniTutor()">Ask AI</button>
 </div>
+
+<template id="studyChartContent">
+    <div class="study-chart-content">
+        <p class="small">These 30 fictional sessions show how to read candles and volume. Paper orders always use the separately listed fixed sample price.</p>
+        <p data-study-status class="small" role="status" tabindex="-1" hidden></p>
+        <button data-study-retry class="secondary" type="button" hidden>Retry interactive chart</button>
+        <div data-study-actions class="study-chart-actions" hidden>
+            <label><input type="checkbox" data-study-average> Show 5-session moving average</label>
+            <button data-study-reset type="button" class="secondary">Reset chart view</button>
+        </div>
+        <div class="study-chart-canvas" data-study-canvas aria-hidden="true" hidden></div>
+        <p data-study-summary class="small study-session-summary"></p>
+        <details class="study-data-details">
+            <summary>Read session data</summary>
+            <div class="study-data-scroll" tabindex="0" role="region" aria-label="Simulated session table">
+                <table class="study-data-table">
+                    <caption data-study-caption></caption>
+                    <thead>
+                        <tr><th scope="col">Session</th><th scope="col">Open</th><th scope="col">High</th><th scope="col">Low</th><th scope="col">Close</th><th scope="col">Volume</th><th scope="col">5-session average</th></tr>
+                    </thead>
+                    <tbody data-study-rows></tbody>
+                </table>
+            </div>
+        </details>
+        <p class="small study-chart-credit">Charts by <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™</a></p>
+    </div>
+</template>
 
 <script src="/workspace-store.js"></script>
 <script src="/bootstrap.js"></script>

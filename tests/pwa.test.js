@@ -9,6 +9,10 @@ test('service worker caches shell only, bypasses APIs and external requests',asy
  vm.runInContext(fs.readFileSync('public/sw.js','utf8'),context);
  let pending;handlers.install({waitUntil:promise=>pending=promise});await pending;
  assert.ok(added.includes('/'));assert.ok(added.includes('/icons/turbo-mark.svg'));assert.ok(added.includes('/study-journal.js'));assert.ok(!added.some(path=>path.startsWith('/api')));
+ for (const asset of ['/study-chart.js','/trade-history.js','/vendor/lightweight-charts.js','/vendor/virtual-core.js']) {
+  assert.ok(added.includes(asset),asset+' should be available offline after installation');
+  assert.ok(fs.existsSync('public'+asset),asset+' must ship in the release');
+ }
  for (const url of ['https://turbo.test/api/trending-stocks','https://external.test/model.wasm','https://turbo.test/health']) {
   let handled=false;handlers.fetch({request:{method:'GET',url},respondWith:()=>handled=true});assert.equal(handled,false,url);
  }
@@ -27,7 +31,7 @@ test('offline shell requests with query parameters use the current release cache
   assert.equal((await response).offline,true);
  }
  assert.deepEqual(lookups,['/','/app.js','/styles.css']);
- assert.ok(opened.every(name=>name==='turbo-shell-quiz-semantics'));
+ assert.ok(opened.every(name=>name==='turbo-shell-study-charts-review'));
 });
 test('successful query-string shell refreshes replace the canonical offline copy while HTTP failures preserve it', async () => {
  const handlers={},stored=new Map(),fetched=[],written=[];

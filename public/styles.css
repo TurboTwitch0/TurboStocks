@@ -545,6 +545,127 @@ main {
     min-width: 0;
 }
 
+.chart-card > .stock-detail {
+    margin-top: 0;
+}
+
+.study-chart {
+    min-width: 0;
+    margin: 14px 0;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel);
+}
+
+.study-chart > summary,
+.study-data-details > summary {
+    min-height: 44px;
+    cursor: pointer;
+    padding: 9px 12px;
+    font-weight: 650;
+}
+
+.study-chart > summary {
+    border-radius: 12px;
+    background: var(--panel2);
+}
+
+.study-chart[open] > summary {
+    border-bottom: 1px solid var(--border);
+    border-radius: 12px 12px 0 0;
+}
+
+.study-chart [data-study-symbol] {
+    margin-inline-start: 8px;
+    color: var(--accent2);
+    font-variant-numeric: tabular-nums;
+}
+
+.study-chart-content {
+    padding: 12px;
+}
+
+.study-chart-content > p {
+    margin-block: 0 10px;
+}
+
+.study-chart-canvas {
+    width: 100%;
+    height: clamp(230px, 47vw, 360px);
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+}
+
+.study-chart-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.study-chart-actions label {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    gap: 7px;
+    cursor: pointer;
+    font-size: 14px;
+}
+
+.study-chart-actions input {
+    accent-color: var(--accent2);
+}
+
+.study-chart-content .study-session-summary {
+    margin-top: 8px;
+    font-variant-numeric: tabular-nums;
+}
+
+.study-data-details {
+    border-top: 1px solid var(--border);
+}
+
+.study-data-scroll {
+    max-height: 320px;
+    max-width: 100%;
+    overflow: auto;
+}
+
+.study-data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.study-data-table caption {
+    padding: 4px 8px;
+    text-align: start;
+    color: var(--muted);
+}
+
+.study-data-table th,
+.study-data-table td {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    text-align: end;
+}
+
+.study-data-table thead th {
+    position: sticky;
+    top: 0;
+    background: var(--panel2);
+}
+
+.study-chart-content .study-chart-credit {
+    margin: 10px 0 0;
+    font-size: 12px;
+}
+
 .tv-chart {
     height: 610px;
     margin-top: 18px;
@@ -846,6 +967,79 @@ body.preview-phone .trending-widgets .tv-widget {
     gap: 15px;
     padding: 15px 0;
     border-bottom: 1px solid var(--border);
+}
+
+.history-view-controls,
+.history-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin-block: 12px;
+}
+
+.history-view-controls label {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.history-view-controls select {
+    min-height: 40px;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    background: var(--panel2);
+}
+
+.trade-history-list {
+    position: relative;
+    min-width: 0;
+    margin-block-end: 12px;
+}
+
+.trade-history-list .history-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 2fr);
+    align-items: baseline;
+    overflow-wrap: anywhere;
+}
+
+.trade-history-viewport {
+    overflow-y: auto;
+    overflow-anchor: none;
+    height: clamp(16rem, 50vh, 32rem);
+    scrollbar-gutter: stable;
+    margin-block-end: 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+.trade-history-viewport:focus-visible {
+    outline: 2px solid var(--accent2);
+    outline-offset: 3px;
+}
+
+.trade-history-viewport .trade-history-list {
+    margin: 0;
+}
+
+.trade-history-viewport .history-row {
+    position: absolute;
+    inset: 0 0 auto;
+    padding-inline: 10px;
+}
+
+@media (max-width: 600px) {
+    .trade-history-list .history-row {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+    }
+
+    .trade-history-list .history-row small {
+        grid-column: 1 / -1;
+    }
 }
 
 .learn-tabs {

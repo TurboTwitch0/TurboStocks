@@ -30,7 +30,7 @@ test('bootstrap waits for storage initialization before loading any app scripts 
  const pending=h.start();
  assert.equal(h.body.inert,true);assert.equal(h.notice.hidden,false);assert.deepEqual(h.loaded,[]);
  finish();await pending;
- assert.deepEqual(h.loaded,['/paper-engine.js','/app.js','/study-journal.js','/ui.js']);
+ assert.deepEqual(h.loaded,['/paper-engine.js','/study-chart.js','/app.js','/study-journal.js','/ui.js']);
  assert.equal(h.body.inert,false);assert.equal(h.notice.hidden,true);assert.ok(h.originals.every(node=>!node.inert));
  assert.equal(h.nodes.some(node=>node.id==='startupRecovery'),false);
 });
@@ -39,7 +39,7 @@ test('a settled read-only storage fallback can finish loading the study app',asy
  const h=harness({initialize:async authority=>{authority.available=false;authority.ready=true;authority.warning='Storage is blocked; editing is unavailable.';}});
  await h.start();
  assert.equal(h.window.workspaceAuthority.available,false);assert.equal(h.window.workspaceAuthority.ready,true);
- assert.equal(h.loaded.length,4);assert.equal(h.body.inert,false);
+ assert.equal(h.loaded.length,5);assert.equal(h.body.inert,false);
 });
 
 for(const [label,options] of [
@@ -52,7 +52,7 @@ for(const [label,options] of [
   const panel=h.nodes.find(node=>node.id==='startupRecovery');
   assert.ok(panel);assert.equal(panel.role,'alert');assert.equal(h.body.inert,false);assert.equal(h.notice.hidden,true);
   assert.ok(h.originals.every(node=>node.inert),'partially initialized app controls must remain unavailable');
-  if(options.failedScript)assert.deepEqual(h.loaded,['/paper-engine.js','/app.js','/study-journal.js']);
+  if(options.failedScript)assert.deepEqual(h.loaded,['/paper-engine.js','/study-chart.js','/app.js','/study-journal.js']);
   else assert.deepEqual(h.loaded,[],'app reads and writes must not run after initialization failure');
   const button=panel.children.find(node=>node.tagName==='BUTTON');
   assert.equal(h.state.focused,button);assert.equal(button.type,'button');

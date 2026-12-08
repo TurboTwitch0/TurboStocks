@@ -503,6 +503,66 @@ test('CSV export contains only filtered trades and neutralizes spreadsheet formu
     assert.equal(h.run('csvCell("=SUM(A1:A2)")'),"\"'=SUM(A1:A2)\"");
 });
 
+test('long history falls back to bounded pages while CSV exports every matching trade',()=>{
+    const h=harness(new Map(),{boot:true});
+    let csv='';
+    h.context.Blob=class {constructor(parts){csv=parts.join('');}};
+    h.context.URL={createObjectURL:()=>"blob:test",revokeObjectURL(){}};
+    h.element('historyFilter').value='AAPL';
+    h.run(`account.history=Array.from({length:170},(_,index)=>({symbol:index%2?"NVDA":"AAPL",side:"BUY",shares:index+1,price:10}));renderTradeHistory();`);
+    const rows=()=>h.element('tradeHistory').innerHTML;
+    assert.match(rows(),/aria-posinset="1" aria-setsize="85"/);
+    assert.equal((rows().match(/role="listitem"/g)||[]).length,40);
+    h.run('stepTradeHistory(1);stepTradeHistory(1);exportTradeHistoryCsv()');
+    assert.equal(h.element('historyPageNumber').textContent,'Page 3 of 3');
+    assert.equal(h.element('historyNextPage').disabled,true);
+    assert.match(rows(),/aria-posinset="85" aria-setsize="85"/);
+    assert.equal((rows().match(/role="listitem"/g)||[]).length,5);
+    assert.equal(csv.split('\r\n').length,86);
+    assert.doesNotMatch(csv,/NVDA/);
+
+    h.element('historyFilter').value='NVDA';
+    h.run('renderTradeHistory()');
+    assert.equal(h.element('historyPageNumber').textContent,'Page 1 of 3');
+    assert.doesNotMatch(rows(),/AAPL/);
+});
+
+test('changing profiles during virtual-module load mounts only the current history',async()=>{
+    const h=harness(new Map(),{boot:true});
+    h.context.ResizeObserver=class {};
+    h.element('portfolio-page').classList.add('active');
+    const mounted=[];
+    let disposed=0,resolveModule;
+    h.context.testModule=new Promise(resolve=>{resolveModule=resolve;});
+    h.run(`tradeHistoryModule=testModule;
+        account.history=Array.from({length:70},()=>({symbol:"AAPL",side:"BUY",shares:1,price:10}));renderTradeHistory();
+        profile={email:"other@example.com"};
+        account.history=Array.from({length:70},()=>({symbol:"NVDA",side:"BUY",shares:1,price:10}));renderTradeHistory();`);
+    resolveModule({mountTradeHistory:(_,trades)=>{mounted.push(trades[0].symbol);return ()=>{disposed++;};}});
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(mounted,['NVDA']);
+    assert.equal(h.element('historyPagination').hidden,true);
+    h.run('changeTradeHistoryView("pages")');
+    assert.equal(disposed,1);
+    assert.equal(h.element('historyPagination').hidden,false);
+    assert.doesNotMatch(h.element('tradeHistory').innerHTML,/AAPL/);
+});
+
+test('failure loading the virtualizer leaves history and page navigation available',async()=>{
+    const h=harness(new Map(),{boot:true});
+    h.context.ResizeObserver=class {};
+    h.element('portfolio-page').classList.add('active');
+    h.run(`tradeHistoryModule=Promise.reject(new Error("Asset unavailable"));
+        account.history=Array.from({length:70},()=>({symbol:"AAPL",side:"BUY",shares:1,price:10}));renderTradeHistory();`);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(h.element('historyPagination').hidden,false);
+    assert.equal(h.element('historyViewMode').value,'pages');
+    assert.equal(h.element('historyScrollOption').disabled,true);
+    assert.match(h.element('historyViewStatus').textContent,/Browse by page/);
+    h.run('stepTradeHistory(1)');
+    assert.match(h.element('tradeHistory').innerHTML,/aria-posinset="70" aria-setsize="70"/);
+});
+
 test('stock details set up a paper order without placing it',()=>{
     const h=harness(new Map(),{boot:true});h.run('openStock("AAPL");prepareStockOrder("AAPL","BUY")');
     assert.equal(h.element('orderSymbol').value,'AAPL');assert.equal(h.element('orderSide').value,'BUY');assert.equal(h.element('orderShares').value,'1');assert.equal(h.element('portfolio-page').classList.contains('active'),true);assert.match(h.element('orderStatus').textContent,/Review the order/);assert.equal(h.run('account.history.length'),0);

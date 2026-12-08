@@ -1,5 +1,13 @@
 # Turbo Stocks changes and verification
 
+## Simulated study charts and faster trade review
+
+- Markets and the paper order form now have an expandable TradingView Lightweight Charts panel. It shows 30 fictional sessions with candles, volume, a five-session moving average, and a session table. The panel loads its chart library on demand and offers a retry if the library fails to load.
+- Trade histories over 40 matching rows use TanStack Virtual with a 40-row paged view available. Symbol, side, and date filters apply to both views. CSV includes every matching trade. Markets and watchlists keep the existing 12 sample symbols directly accessible.
+- Node installation, syntax checks, all **166 automated tests**, and a byte-for-byte rebuild of both browser bundles passed. The service worker includes both chart and trade-review modules in its offline shell.
+- Rendered Chrome checks covered chart controls, a Practice symbol change, 30 table rows, failure and retry, and first chart use offline after installation. Charts fit 320, 390, and 1440 CSS pixels. On a synthetic 840-trade history at 360 and 1360 pixels, Chrome rendered 10–13 rows initially, reached the last row by keyboard, filtered to 280 matching trades, downloaded all 280 in the actual CSV, and fell back to paging with the library blocked.
+- Browser checks used desktop Chrome and isolated sample data. Physical phones, screen readers, external market providers, and saved user accounts were outside this release's browser verification.
+
 ## Find and start study journal entries
 
 - Added journal search across company names, tickers, and entry text. Search and review status work together. Clearing the filters returns keyboard focus to search, and switching profiles clears the previous profile’s query.
