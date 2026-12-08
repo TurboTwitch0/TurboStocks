@@ -907,6 +907,11 @@
 
     <section class="learning-paths card" aria-labelledby="learningPathsTitle">
         <div class="card-title"><div><h3 id="learningPathsTitle">Learning paths</h3><p class="small">Follow a suggested order. Lessons remain available in every filter.</p></div><span id="recommendedNext" class="small" role="status"></span></div>
+        <label for="learningPathGroup">Group learning paths</label>
+        <select id="learningPathGroup" onchange="renderLearningPaths()">
+            <option value="topic">By topic</option>
+            <option value="level">By difficulty</option>
+        </select>
         <div class="path-grid" id="learningPathGrid"></div>
     </section>
 

@@ -332,6 +332,43 @@ test('learning paths preserve existing ids and every lesson has an objective and
     assert.match(h.element('lessonObjective').textContent,/open, high, low, and close/i);
 });
 
+test('difficulty paths share lesson progress and every lesson has exactly one level', () => {
+    const h = harness(new Map(), { boot: true });
+    h.element('learningPathGroup').value = 'level';
+    h.run('renderLearningPaths()');
+    assert.match(h.element('learningPathGrid').innerHTML, /Advanced/);
+    assert.equal(h.run('new Set(levelPaths.flatMap(path => path.lessons)).size'), h.run('lessons.length'));
+    assert.equal(h.run('levelPaths.flatMap(path => path.lessons).length'), h.run('lessons.length'));
+    h.run('startLearningPath("level-advanced")');
+    assert.equal(h.run('selectedLesson.id'), 'partial-sale-lab');
+    h.run('lessonProgress["partial-sale-lab"] = {completed:true}; startLearningPath("level-advanced")');
+    assert.equal(h.run('selectedLesson.id'), 'shared-exposure-lab');
+    h.run('renderLearningPaths()');
+    assert.match(h.element('learningPathGrid').innerHTML, /1 of 2 complete/);
+});
+
+test('guided paper exercise reconciles a partial loss, gives retry feedback, and never edits the saved account', () => {
+    const h = harness(new Map(), { boot: true });
+    h.run('openLesson("partial-sale-lab")');
+    const before = h.run('JSON.stringify(account)');
+    const saved = [...h.store];
+    const attempt = (buy, sell) => {
+        h.element('labBuyShares').value = buy;
+        h.element('labSellShares').value = sell;
+        h.run('runPartialSaleExercise()');
+        return h.element('labOutcome').textContent;
+    };
+    assert.match(attempt('11', '2'), /Insufficient buying power/);
+    assert.match(attempt('5', '6'), /more shares than you own/);
+    assert.match(attempt('4', '2'), /Aim to keep \$100/);
+    assert.match(attempt('5', '2'), /Divide the 5 shares/);
+    const result = attempt('5', '2.5');
+    assert.match(result, /Both targets met/);
+    assert.match(result, /Ending cash \$140\.00.*worth \$40\.00.*Realized P\/L -\$10\.00.*Unrealized P\/L -\$10\.00.*value \$180\.00/);
+    assert.equal(h.run('JSON.stringify(account)'), before);
+    assert.deepEqual([...h.store], saved);
+});
+
 test('new tutor topics use verified guide handling and assistant mode labels are exposed',()=>{
     const h=harness();
     assert.equal(h.run('shouldUseVerifiedGuide("Quiz me about moving averages")'),true);
