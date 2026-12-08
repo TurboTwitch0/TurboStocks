@@ -1,4 +1,4 @@
-const CACHE = 'turbo-shell-study-charts-review';
+const CACHE = 'turbo-shell-academy-levels';
 const SHELL = ['/workspace-store.js', '/bootstrap.js', '/', '/styles.css', '/app.js', '/study-journal.js', '/study-chart.js', '/trade-history.js', '/ui.js', '/paper-engine.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/turbo-mark.svg', '/vendor/lightweight-charts.js', '/vendor/virtual-core.js'];
 self.addEventListener('install', event => {event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));});
 self.addEventListener('activate', event => {event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('turbo-shell-') && key !== CACHE).map(key => caches.delete(key)))));});

@@ -924,11 +924,40 @@ const lessons = [
         description: "Separate generated explanations from verifiable facts and protect private information.",
         body: `<h3>Ask for evidence</h3><p>AI-generated text can sound certain while being incomplete or wrong. Ask which statements are general explanations and which depend on current facts. Verify names, dates, calculations, and market claims with primary or otherwise reliable sources.</p><h3>Protect your information</h3><p>Do not paste passwords, school credentials, account identifiers, or private financial records into a tutor. Turbo Stocks does not place orders automatically.</p><h3>Know which information you are seeing</h3><ul><li>The built-in tutor uses local rules and curated lessons.</li><li>The optional on-device model generates text after a model download; its output can be wrong.</li><li>News results are retrieved excerpts with source links, not endorsements or verified recommendations.</li><li>Paper portfolio values use fixed sample prices and deterministic calculations.</li></ul><p>OCR extracts visible text from an image. It does not interpret chart patterns or candle shapes.</p>`,
         quiz: [{ question: "How should you treat a confident statement from a local language model?", choices: ["As verified current data", "As generated text that needs checking", "As a trade instruction", "As a guaranteed forecast"], answer: 1 }]
+    },
+    {
+        id: "partial-sale-lab",
+        category: "strategy",
+        title: "Reconcile a Partial Paper Sale",
+        description: "Trace how cash, a remaining position, and realized and unrealized losses fit together.",
+        body: `<p>This exercise starts each attempt with $200 in simulated cash. It uses two invented prices for the fictional DEMO symbol. Your saved portfolio stays separate.</p>
+            <form class="paper-exercise" onsubmit="event.preventDefault(); runPartialSaleExercise()">
+                <label for="labBuyShares">1. Buy at $20 per share. How many shares leave half the starting cash in reserve?</label>
+                <input id="labBuyShares" type="number" min="0.000001" step="0.000001" required>
+                <label for="labSellShares">2. The sample price falls to $16. How many shares sell half the position?</label>
+                <input id="labSellShares" type="number" min="0.000001" step="0.000001" required>
+                <button class="secondary" type="submit">Check simulated orders</button>
+                <p id="labOutcome" role="status" aria-atomic="true"></p>
+            </form>
+            <p>Realized losses belong to shares already sold. For the shares still held, compare their value at $16 with their original cost. Cash plus the remaining position gives ending account value.</p>`,
+        quiz: [{ question: "If the exercise ends with $140 cash and shares worth $40, how much has the entire $200 account lost?", choices: ["$10", "$20", "$40", "$60"], answer: 1 }]
+    },
+    {
+        id: "shared-exposure-lab",
+        category: "risk",
+        title: "Stress-Test a Shared Exposure",
+        description: "Compare the effect of one hypothetical shock across two holdings and cash.",
+        body: `<p>A fictional $1,000 account holds $300 in a bicycle maker, $200 in a parts supplier and $500 in cash. Both businesses depend on bicycle demand.</p>
+            <p>Assume both holdings fall 10% while cash stays constant. The maker loses $30, the supplier loses $20, and the account falls to $950. The decline is 10% of invested holdings and 5% of the whole account.</p>
+            <p>Each percentage answers a different question. Specify the denominator when describing exposure. A hypothetical price change illustrates sensitivity and supplies no probability that the scenario will occur.</p>`,
+        quiz: [{ question: "If both holdings fall 20% in the same example, what percentage of the entire account is lost?", choices: ["5%", "10%", "20%", "50%"], answer: 1 }]
     }
 
 ];
 
 const lessonDetails = {
+    "partial-sale-lab": { path:"Orders & Execution", difficulty:"Advanced", minutes:6, objective:"Reconcile a partial sale with cash, remaining cost basis, and total loss.", explanation:"Ending value is $140 plus $40, or $180. The $20 loss includes $10 realized on shares sold and $10 unrealized on the remaining shares." },
+    "shared-exposure-lab": { path:"Risk & Practice", difficulty:"Advanced", minutes:4, objective:"Measure a shared shock relative to invested holdings and the full account.", explanation:"The two positions total $500. A 20% decline costs $100, which is 10% of the $1,000 starting account." },
     "stocks101": { path:"Foundations", difficulty:"Beginner", minutes:3, objective:"Explain what a share represents and why its price can change.", explanation:"A share represents a fractional ownership interest in a company. Its price can rise or fall, and ownership does not guarantee a profit." },
     "marketcap": { path:"Foundations", difficulty:"Beginner", minutes:4, objective:"Calculate market capitalization and name one limitation of the comparison.", explanation:"Market capitalization is price per share multiplied by shares outstanding. It estimates equity market value, not total enterprise value or business quality." },
     "pe": { path:"Foundations", difficulty:"Intermediate", minutes:4, objective:"Explain how price relates to earnings per share and why context matters.", explanation:"P/E divides share price by earnings per share. It depends on the earnings measure and period, and is not meaningful in the same way when earnings are zero or negative." },
@@ -954,9 +983,19 @@ const lessonDetails = {
 const learningPaths = [
     { id:"foundations", title:"Market foundations", description:"Start with ownership, company size, valuation, and financial reports.", lessons:["stocks101","marketcap","dividends","financial-statements","pe"] },
     { id:"charts", title:"Charts & technical limits", description:"Read candles and indicators while keeping timeframe and uncertainty in view.", lessons:["candlesticks","volume","moving-averages","rsi","macd","support-resistance"] },
-    { id:"orders", title:"Orders & execution", description:"Understand order trade-offs and the costs a simple simulator leaves out.", lessons:["orders","trading-friction","position-sizing"] },
-    { id:"practice", title:"Practice & review", description:"Use simulation, diversification, news checks, journaling, and AI carefully.", lessons:["risk","correlation","papertrading","study-journal","news-literacy","responsible-ai"] }
+    { id:"orders", title:"Orders & execution", description:"Understand order trade-offs and the costs a simple simulator leaves out.", lessons:["orders","trading-friction","position-sizing","partial-sale-lab"] },
+    { id:"practice", title:"Practice & review", description:"Use simulation, diversification, news checks, journaling, and AI carefully.", lessons:["risk","correlation","papertrading","study-journal","news-literacy","responsible-ai","shared-exposure-lab"] }
 ];
+
+const levelPaths = [
+    { title: "Beginner", description: "Start with ownership, reading prices, and practicing with simulated money." },
+    { title: "Intermediate", description: "Study valuation, chart interpretation, and the size and concentration of positions." },
+    { title: "Advanced", description: "Reconcile a partial sale and stress-test shared portfolio exposures." }
+].map(level => ({
+    ...level,
+    id: "level-" + level.title.toLowerCase(),
+    lessons: learningPaths.flatMap(path => path.lessons).filter(id => lessonDetails[id].difficulty === level.title)
+}));
 
 
 /* =========================================================
@@ -2514,10 +2553,11 @@ function renderLessons() {
 
 function renderLearningPaths() {
     const box=$("learningPathGrid");if(!box)return;
-    const next=learningPaths.flatMap(path=>path.lessons.map(id=>({path,id}))).find(item=>!lessonProgress[item.id]?.completed);
+    const paths = $("learningPathGroup")?.value === "level" ? levelPaths : learningPaths;
+    const next=paths.flatMap(path=>path.lessons.map(id=>({path,id}))).find(item=>!lessonProgress[item.id]?.completed);
     const recommendation=$("recommendedNext");
     if(recommendation)recommendation.textContent=next?`Recommended next: ${lessons.find(lesson=>lesson.id===next.id)?.title||"Continue learning"}`:"All path lessons completed. Revisit any topic to review.";
-    box.innerHTML=learningPaths.map(path=>{
+    box.innerHTML=paths.map(path=>{
         const done=path.lessons.filter(id=>lessonProgress[id]?.completed).length;
         const nextId=path.lessons.find(id=>!lessonProgress[id]?.completed)||path.lessons[0];
         const complete=done===path.lessons.length;
@@ -2526,11 +2566,34 @@ function renderLearningPaths() {
 }
 
 function startLearningPath(pathId) {
-    const path=learningPaths.find(item=>item.id===pathId);if(!path)return;
+    const path=learningPaths.find(item=>item.id===pathId) || levelPaths.find(item=>item.id===pathId);if(!path)return;
     const id=path.lessons.find(lessonId=>!lessonProgress[lessonId]?.completed)||path.lessons[0];
     openLesson(id);
 }
 
+
+function runPartialSaleExercise() {
+    if (selectedLesson?.id !== "partial-sale-lab") return;
+    const buyShares = Number($("labBuyShares").value);
+    const sellShares = Number($("labSellShares").value);
+    const outcome = $("labOutcome");
+    const startingAccount = { cash: 200, positions: {}, history: [], watchlist: [] };
+
+    try {
+        const afterBuy = PaperEngine.execute(startingAccount, "DEMO", "BUY", buyShares, 20);
+        const afterSale = PaperEngine.execute(afterBuy, "DEMO", "SELL", sellShares, 16);
+        const totals = PaperEngine.metrics(afterSale, { DEMO: 16 });
+        let guidance = "Both targets met.";
+        if (afterBuy.cash !== 100) {
+            guidance = `After the buy you had ${money(afterBuy.cash)} left. Aim to keep $100 of the starting cash.`;
+        } else if (sellShares !== buyShares / 2) {
+            guidance = `The buy meets the cash target. Divide the ${buyShares} shares you bought by 2 to find the sale quantity.`;
+        }
+        outcome.textContent = `${guidance} Ending cash ${money(totals.cash)}. Remaining shares worth ${money(totals.marketValue)}. Realized P/L ${money(totals.realizedPnl)}. Unrealized P/L ${money(totals.unrealizedPnl)}. Total account value ${money(totals.value)}.`;
+    } catch (error) {
+        outcome.textContent = `Try again. ${error.message}`;
+    }
+}
 
 function filterLessons(
     category,

@@ -2037,6 +2037,9 @@ button[data-tooltip]:hover::after,button[data-tooltip]:focus-visible::after { di
 .learning-tools label { color:var(--muted); font-size:13px; }
 .learning-tools input { width:100%; min-width:0; padding:11px 13px; border:1px solid var(--border); border-radius:11px; background:var(--panel); color:var(--text); }
 .learning-paths { margin-bottom:16px; }
+#learningPathGroup { margin: 0 0 12px 6px; }
+.paper-exercise { display: grid; gap: 8px; margin: 16px 0; }
+.paper-exercise input, .paper-exercise button { justify-self: start; }
 .learning-paths .card-title { align-items:flex-start; }
 .path-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
 .path-card { min-width:0; padding:16px; border:1px solid var(--border); border-radius:13px; background:var(--panel2); }
