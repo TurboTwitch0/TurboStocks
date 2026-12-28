@@ -7,6 +7,7 @@ const JOURNAL_RECOVERY_MESSAGE = "The saved journal contains an invalid entry. E
 let journalScope;
 let journalEditing;
 let journalSaving = false;
+let journalReferences = "";
 
 function validateJournalEntries(entries) {
     if (!Array.isArray(entries) || entries.length > JOURNAL_ENTRY_LIMIT) throw new Error("The study journal has an invalid entry list.");
@@ -46,6 +47,48 @@ function journalEntryMatches(entry, filter, terms) {
     return terms.every(term => searchText.includes(term));
 }
 
+function journalReference(line) {
+    const match = /^(Quote source|Investor relations|Event source|SEC filings) · (https:\/\/\S+)$/.exec(line);
+    const url = match && window.MarketContext.link(match[2]);
+    if (!url) return "";
+    const host = escapeHTML(new URL(url).hostname);
+    return `<a target="_blank" rel="noopener noreferrer" href="${escapeHTML(url)}">${match[1]} · ${host} ${icon("external")}</a>`;
+}
+function journalText(value) {
+    // Only recognized source lines become links. Preserve every other line as
+    // text, including imported notes. Show the actual hostname before opening.
+    return value.split("\n").map(line=>journalReference(line) || escapeHTML(line)).join("\n");
+}
+
+// Keep the v1 backup schema and all text intact. Compact only the generated
+// trailing source lines. They can always be expanded back into the editable plan.
+function journalRoom() {
+    const field = $("journalPlan");
+    $("journalRoom").textContent = journalReferences || field.value.length > 650
+        ? `${Math.max(0, field.maxLength - field.value.length)} characters left in your plan.` : "";
+}
+function setJournalPlan(value, compact = true) {
+    const lines = value.split("\n");
+    const references = [];
+    if (compact && value.startsWith("Daily Market Update · ")) {
+        while (lines.length > 1 && journalReference(lines.at(-1))) references.unshift(lines.pop());
+    }
+    journalReferences = references.length ? "\n" + references.join("\n") : "";
+    const field = $("journalPlan");
+    field.maxLength = JOURNAL_FIELDS.plan - journalReferences.length;
+    field.value = lines.join("\n");
+    $("journalAttached").hidden = !references.length;
+    $("journalSources").innerHTML = references.map(journalReference).join("");
+    journalRoom();
+}
+function editJournalLinks() {
+    const field = $("journalPlan");
+    const start = field.value.length;
+    setJournalPlan(field.value + journalReferences,false);
+    field.focus();
+    field.setSelectionRange(start+1,start+1);
+}
+
 function renderStudyJournal() {
     const list = $("journalList");
     if (!list) return;
@@ -80,14 +123,20 @@ function renderStudyJournal() {
         return `<details class="journal-entry" data-entry-id="${entry.id}"${previousOpen.has(entry.id) ? " open" : ""}>
             <summary><strong>${escapeHTML(entry.question)}</strong><span>${escapeHTML(entry.symbol || "General")} · ${escapeHTML(date)} · ${entry.review.trim() ? "Reviewed" : "To review"}</span></summary>
             <div class="journal-entry-body">
-                ${fields.filter(([, value]) => value.trim()).map(([label, value]) => `<strong>${label}</strong><p>${escapeHTML(value)}</p>`).join("")}
-                <button type="button" class="secondary" onclick="startJournalEntry('${entry.id}')">Edit or review entry</button>
+                ${fields.filter(([, value]) => value.trim()).map(([label, value]) => `<strong>${label}</strong><p>${journalText(value)}</p>`).join("")}
+                <div class="row-actions">
+                    <button type="button" class="secondary" onclick="startJournalEntry('${entry.id}')">Edit or review entry</button>
+                    ${entry.symbol ? `<button type="button" class="text-button" data-review-company onclick="MarketDesk.open('${entry.symbol}')">Latest ${entry.symbol} update ${icon("arrow")}</button>` : ""}
+                </div>
             </div>
         </details>`;
     }).join("");
     if (focusedEntry) {
         const row = list.querySelector(`[data-entry-id="${focusedEntry}"]`);
-        (row?.querySelector(previousFocus.tagName === "SUMMARY" ? "summary" : "button") ?? $("journalFilter")).focus({ preventScroll: true });
+        const next = previousFocus.tagName === "SUMMARY" ? "summary" :
+            previousFocus.hasAttribute?.("data-review-company") ? "[data-review-company]" : "button";
+        const source = previousFocus.tagName === "A" && [...(row?.querySelectorAll("a") || [])].find(a=>a.href === previousFocus.href);
+        (source || row?.querySelector(next) || $("journalFilter")).focus({ preventScroll: true });
     }
 }
 
@@ -99,16 +148,17 @@ function clearJournalFilters() {
 }
 
 function goToStudyJournal() {
+    if (!document.querySelector("#portfolio-page.active")) showPage("portfolio");
     const title = $("journalTitle");
     title.closest(".journal-card")?.scrollIntoView({ block: "start", behavior: "instant" });
     title.focus({ preventScroll: true });
 }
 
-function startStockJournalEntry(symbol) {
+function startStockJournalEntry(symbol, draft) {
     if (!Object.hasOwn(stocks, symbol)) return;
     showPage("portfolio");
     goToStudyJournal();
-    startJournalEntry(undefined, symbol);
+    startJournalEntry(undefined, symbol, draft);
 }
 
 function cancelJournalEntry(restoreFocus = true) {
@@ -118,6 +168,7 @@ function cancelJournalEntry(restoreFocus = true) {
     form.hidden = true;
     journalEditing = undefined;
     form.reset();
+    setJournalPlan("");
     if (restoreFocus) {
         const summary = returnEntry && $("journalList").querySelector(`[data-entry-id="${returnEntry}"] summary`);
         (summary || $("journalNew")).focus({ preventScroll: true });
@@ -141,7 +192,7 @@ function refreshStudyJournal() {
     renderStudyJournal();
 }
 
-function startJournalEntry(id, initialSymbol = "") {
+function startJournalEntry(id, initialSymbol = "", draft = null) {
     if (journalSaving) return;
     const form = $("journalForm");
     if (!form.hidden) {
@@ -162,9 +213,11 @@ function startJournalEntry(id, initialSymbol = "") {
     $("journalDelete").hidden = !entry;
     $("journalSymbol").value = entry?.symbol ?? initialSymbol;
     for (const field of Object.keys(JOURNAL_FIELDS)) {
-        $(`journal${field[0].toUpperCase() + field.slice(1)}`).value = entry?.[field] ?? "";
+        const value = entry?.[field] ?? draft?.[field] ?? "";
+        if (field === "plan") setJournalPlan(value);
+        else $(`journal${field[0].toUpperCase() + field.slice(1)}`).value = value;
     }
-    journalStatus("");
+    journalStatus(draft ? "Draft from the Daily Market Update. Add your observations and save when ready." : "");
     form.hidden = false;
     $("journalQuestion").focus();
 }
@@ -174,6 +227,7 @@ function journalDraft() {
     for (const field of Object.keys(JOURNAL_FIELDS)) {
         draft[field] = $(`journal${field[0].toUpperCase() + field.slice(1)}`).value.trim();
     }
+    if (draft.plan) draft.plan += journalReferences;
     return draft;
 }
 
@@ -253,6 +307,8 @@ onDocumentReady(() => {
         option.textContent = `${stock.symbol} — ${stock.name}`;
         $("journalSymbol").appendChild(option);
     }
+    $("journalPlan").addEventListener("input",journalRoom);
+    $("journalExpandLinks").addEventListener("click",editJournalLinks);
     form.addEventListener("submit", saveJournalEntry);
     refreshStudyJournal();
 });

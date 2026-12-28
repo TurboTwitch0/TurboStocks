@@ -6,11 +6,14 @@ import { build } from 'esbuild';
 
 const require = createRequire(import.meta.url);
 const vendor = new URL('../public/vendor/', import.meta.url);
+const fontDirectory = dirname(require.resolve('@fontsource-variable/dm-sans/package.json'));
 const chartDirectory = dirname(require.resolve('lightweight-charts/package.json'));
 const virtualDirectory = dirname(require.resolve('@tanstack/virtual-core/package.json'));
 
 await mkdir(vendor, { recursive: true });
 await Promise.all([
+  copyFile(fontDirectory + '/files/dm-sans-latin-wght-normal.woff2', new URL('dm-sans.woff2', vendor)),
+  copyFile(fontDirectory + '/LICENSE', new URL('dm-sans.LICENSE.txt', vendor)),
   copyFile(chartDirectory + '/dist/lightweight-charts.standalone.production.mjs', new URL('lightweight-charts.js', vendor)),
   copyFile(chartDirectory + '/LICENSE', new URL('lightweight-charts.LICENSE.txt', vendor)),
   copyFile(virtualDirectory + '/LICENSE', new URL('virtual-core.LICENSE.txt', vendor)),

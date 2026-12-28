@@ -83,3 +83,23 @@ test('fractional weighted cost reconciles with fractional sale', () => {
     const m=metrics(a,{AAPL:190.42});
     assert.ok(Math.abs((m.value-100000)-(m.realizedPnl+m.unrealizedPnl))<1e-8);
 });
+
+test("paper draft calculations match the subsequent simulated fill without writing a trade",()=>{
+    const {preview} = require("../public/paper-engine");
+    const original = execute(emptyAccount(),"AAPL","BUY",2.4,190.25);
+    const before = structuredClone(original);
+    for (const [side,shares] of [["BUY",1.125],["SELL",.125],["SELL",2.4],["BUY",.000001]]) {
+        const result = preview(original,"AAPL",side,shares,194.8);
+        const next = execute(original,"AAPL",side,shares,194.8);
+        assert.equal(result.cash,next.cash);
+        assert.equal(result.total,next.history[0].total);
+        assert.equal(result.remaining,next.positions.AAPL?.shares || 0);
+        assert.equal(result.profit,next.realizedPnl || 0);
+        if (result.remaining) assert.equal(result.averagePrice,next.positions.AAPL.averagePrice);
+        assert.ok(!("history" in result));
+        assert.deepEqual(original,before);
+    }
+    assert.throws(()=>preview(original,"AAPL","BUY",1e6,190.25),/buying power/);
+    assert.throws(()=>preview(original,"AAPL","SELL",2.400001,190.25),/more shares/);
+    assert.deepEqual(original,before);
+});

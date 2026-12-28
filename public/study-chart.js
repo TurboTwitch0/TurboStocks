@@ -8,7 +8,7 @@
     const priceFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
     const volumeFormat = new Intl.NumberFormat("en-US");
 
-    function buildSampleBars(symbol, referencePrice) {
+    function buildSampleBars(symbol, referencePrice, sampleChange) {
         let seed = 1;
         for (const character of symbol) {
             seed = (Math.imul(seed, 31) + character.charCodeAt(0)) >>> 0;
@@ -19,7 +19,7 @@
         }
 
         let previousClose = Math.round(referencePrice * 100);
-        return Array.from({ length: sessionCount }, (_, index) => {
+        const bars = Array.from({ length: sessionCount }, (_, index) => {
             const open = Math.max(1, Math.round(previousClose * (0.992 + random() * 0.016)));
             const close = Math.max(1, Math.round(open * (0.966 + random() * 0.068)));
             const high = Math.round(Math.max(open, close) * (1.003 + random() * 0.018));
@@ -35,6 +35,22 @@
                 volume
             };
         });
+
+        // Keep the seeded pattern and end the fictional series at the paper
+        // quote. Only the practice price and change can set these two anchors.
+        if (Number.isFinite(sampleChange) && sampleChange > -100) {
+            const cents = value => Math.max(1, Math.round(value * 100)) / 100;
+            const penultimate = cents(referencePrice / (1 + sampleChange / 100));
+            const scale = penultimate / bars.at(-2).close;
+            for (const bar of bars) {
+                for (const key of ["open", "high", "low", "close"]) bar[key] = cents(bar[key] * scale);
+            }
+            const final = bars.at(-1);
+            final.close = cents(referencePrice);
+            final.high = Math.max(final.high, final.close);
+            final.low = Math.min(final.low, final.close);
+        }
+        return bars;
     }
 
     function buildMovingAverage(bars) {
@@ -108,10 +124,10 @@
         render() {
             if (!this.stock || !this.isVisible()) return;
             if (!this.canvas) this.mount();
-            const stockKey = `${this.stock.symbol}:${this.stock.price}`;
+            const stockKey = `${this.stock.symbol}:${this.stock.price}:${this.stock.change}`;
             if (this.stockKey !== stockKey) {
                 this.stockKey = stockKey;
-                this.bars = buildSampleBars(this.stock.symbol, this.stock.price);
+                this.bars = buildSampleBars(this.stock.symbol, this.stock.price, this.stock.change);
                 this.averages = buildMovingAverage(this.bars);
                 this.renderTable();
                 this.showBar(this.bars.at(-1));
@@ -251,6 +267,7 @@
 
     const panels = new Map();
     window.StudyChart = {
+        buildSampleBars,
         setStock(id, stock) {
             if (!panels.has(id)) {
                 const root = document.getElementById(id);

@@ -330,20 +330,17 @@ function exportTradeHistoryCsv() {
 window.exportTradeHistoryCsv = exportTradeHistoryCsv;
 
 onDocumentReady(() => {
+    document.querySelector(".skip-link")?.addEventListener("click",event=>{
+        event.preventDefault();
+        const main = document.getElementById("main-content");
+        main.focus({preventScroll:true});
+        main.scrollIntoView({block:"start"});
+    });
     const resetHelpPopovers = () => document.querySelectorAll(".help-trigger").forEach(trigger => trigger.setAttribute("aria-expanded", "false"));
     resetHelpPopovers();
     window.addEventListener("pageshow", resetHelpPopovers);
-    document.getElementById("thirdPartyCharts")?.addEventListener("load", () => { if (document.querySelector("#markets-page.active")) loadTradingView(true); });
     const connection = document.getElementById("connectionStatus"), refreshConnection = () => { connection.hidden = navigator.onLine; };
     window.addEventListener("online", refreshConnection); window.addEventListener("offline", refreshConnection); refreshConnection();
-    function keyboardCards() {
-        document.querySelectorAll(".stock-item[onclick],.search-result[onclick]").forEach(el => {
-            el.tabIndex = 0; el.setAttribute("role", "button");
-            if (!el.dataset.keyboardReady) { el.dataset.keyboardReady = "true"; el.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); el.click(); } }); }
-        });
-    }
-    keyboardCards();
-    new MutationObserver(keyboardCards).observe(document.getElementById("main-content"), { childList: true, subtree: true });
     document.addEventListener("click", event => {
         const trigger=event.target.closest?.(".help-trigger");
         document.querySelectorAll(".help-trigger[aria-expanded='true']").forEach(open=>{if(open!==trigger)open.setAttribute("aria-expanded","false");});
@@ -362,7 +359,7 @@ onDocumentReady(() => {
             return;
         }
         if (event.key === "Tab") {
-            const nodes = [...modal.querySelectorAll("button,input,a[href],textarea,select")].filter(el => !el.hidden && !el.disabled && el.getClientRects().length);
+            const nodes = [...modal.querySelectorAll("button,input,a[href],textarea,select,summary,[tabindex='0']")].filter(el => !el.hidden && !el.disabled && el.getClientRects().length);
             const first = nodes[0], last = nodes.at(-1); if (!first) return;
             if (!modal.contains(document.activeElement)) { event.preventDefault(); (event.shiftKey ? last : first).focus(); }
             else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }

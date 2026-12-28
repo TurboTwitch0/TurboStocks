@@ -4,19 +4,19 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>Turbo Stocks — Learn. Analyze. Practice.</title>
+    <title>Turbo Stocks · Market study and paper trading</title>
 
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+    <link rel="preload" as="font" href="/vendor/dm-sans.woff2" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="/styles.css">
+    <link rel="preload" as="script" href="/app.js">
+    <link rel="preload" as="script" href="/market-clock.js">
+    <link rel="preload" as="script" href="/market-context.js">
+    <link rel="preload" as="script" href="/briefing.js">
     <link rel="icon" href="/icons/turbo-mark.svg" type="image/svg+xml">
 
-    <meta name="theme-color" content="#0b1222">
+    <meta name="theme-color" content="#121923">
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/icons/icon-192.png">
-    <!-- TradingView -->
-    <script id="thirdPartyCharts" async src="https://s3.tradingview.com/tv.js"></script>
 </head>
 
 <body inert>
@@ -35,21 +35,6 @@
         <span>Turbo <strong>Stocks</strong></span>
     </button>
 
-    <div class="global-search">
-        <span>⌕</span>
-
-        <input
-            id="globalSearch" aria-label="Search stocks, lessons and tools"
-            aria-controls="searchResults" aria-describedby="searchStatus" autocomplete="off" enterkeyhint="go"
-            placeholder="Search stocks, lessons, tools..."
-            oninput="globalSearch()"
-        >
-
-        <button id="clearSearch" class="search-clear" type="button" aria-label="Clear search" onclick="clearGlobalSearch()" hidden>×</button>
-        <div id="searchResults" class="search-results" role="group" aria-label="Search results" aria-hidden="true"></div>
-        <p id="searchStatus" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
-    </div>
-
     <nav id="mainNav" aria-label="Main">
 
         <button type="button" data-page="home">Home</button>
@@ -59,19 +44,58 @@
         <button type="button" data-page="learn">Learn</button>
         <button type="button" data-page="news">News</button>
         <button type="button" data-page="ai">Tutor</button>
-        <button type="button" data-page="other">Other</button>
+        <button type="button" data-page="other">Tools</button>
 
     </nav>
 
+    <div class="global-search" id="headerSearch">
+        <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#search"></use></svg>
+
+        <input
+            id="globalSearch" aria-label="Search stocks, lessons and tools"
+            aria-controls="searchResults" aria-describedby="searchStatus" autocomplete="off" enterkeyhint="go"
+            placeholder="Search stocks, lessons…"
+            oninput="globalSearch()"
+        >
+
+        <kbd aria-hidden="true">/</kbd>
+        <button id="clearSearch" class="search-clear" type="button" aria-label="Clear search" onclick="clearGlobalSearch()" hidden>×</button>
+        <div id="searchResults" class="search-results" role="group" aria-label="Search results" aria-hidden="true"></div>
+        <p id="searchStatus" class="visually-hidden" role="status" aria-live="polite" aria-atomic="true"></p>
+    </div>
+
     <div class="topbar-actions">
+    <div class="mini-tutor">
+        <button id="miniTutorLauncher" class="mini-tutor-launcher icon-btn" title="Quick tutor" type="button" aria-expanded="false" aria-controls="miniTutorPanel" onclick="toggleMiniTutor()" aria-label="Ask Turbo Tutor"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#chat"></use></svg></button>
+        <section id="miniTutorPanel" class="mini-tutor-panel" aria-label="Quick AI tutor" hidden>
+            <div class="mini-tutor-head">
+                <div>
+                    <strong>Turbo Tutor</strong>
+                    <span>Study guide · optional local AI</span>
+                </div>
+                <button type="button" class="icon-btn" aria-label="Close quick tutor" onclick="toggleMiniTutor(false)">×</button>
+            </div>
+            <div id="miniTutorMessages" class="mini-tutor-messages" role="log" aria-label="Quick tutor messages" tabindex="0"></div>
+            <form class="mini-tutor-form" onsubmit="submitMiniTutor(event)">
+                <textarea id="miniTutorInput" aria-label="Ask the quick tutor" rows="2" maxlength="1200" placeholder="Ask a quick market question..."></textarea>
+                <div class="mini-tutor-actions">
+                    <button type="submit" class="primary" id="miniTutorSend">Ask</button>
+                    <button type="button" class="secondary" onclick="loadLocalAIFromMini()">Load local AI</button>
+                    <button type="button" class="secondary" onclick="handoffMiniToChatGPT()">ChatGPT <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#external"></use></svg></button>
+                </div>
+            </form>
+            <p id="miniTutorStatus" role="status" class="small">Educational only. Verify financial facts. The model has no live market feed.</p>
+        </section>
+    </div>
+    <button type="button" id="searchToggle" class="icon-btn" aria-label="Search" aria-controls="headerSearch" aria-expanded="false" onclick="toggleHeaderSearch()"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#search"></use></svg></button>
     <button
-        class="icon-btn"
+        class="icon-btn" id="themeToggle" type="button" aria-busy="false"
         onclick="toggleTheme()"
         aria-label="Toggle light and dark theme"
         aria-describedby="themeHelp"
         data-tooltip="Switch between the light and dark color themes."
     >
-        ◐
+        <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#sun"></use></svg><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#moon"></use></svg>
     </button>
     <span id="themeHelp" class="visually-hidden">Switch between light and dark color themes.</span>
 
@@ -117,303 +141,112 @@
 
 </header>
 
-
 <main id="main-content" tabindex="-1">
 
 <!-- ======================================================
      HOME
 ====================================================== -->
 
-<section id="home-page" class="page active">
-
-    <div class="hero">
-
-        <div>
-
-            <span class="eyebrow">LEARN · ANALYZE · PRACTICE · REVIEW</span>
-
-            <h1>
-                Learn the market.
-                <br>
-                <span>Practice with purpose.</span>
-            </h1>
-
-            <p>
-                Build market knowledge with guided lessons, useful study tools, and a paper portfolio made for practice.
-            </p>
-
-            <div class="hero-actions">
-                <button type="button" class="primary" onclick="showPage('learn')">
-                    Explore learning paths <span aria-hidden="true">↗</span>
-                </button>
-                <button type="button" class="secondary" onclick="openDailyBriefing()">
-                    Open market update
-                </button>
+<section id="home-page" class="page active" aria-labelledby="dailyBriefHeading">
+    <div class="daily-cover">
+        <div class="cover-copy">
+            <div class="cover-edition">
+                <span class="session-state" id="homeSession"></span>
+                <span id="homeDate"></span>
             </div>
-
-            <p class="hero-trust-note">Simulated money only <span aria-hidden="true">·</span> Progress saved in this browser</p>
-            <p class="hero-principle" id="dailyQuote">A chart is evidence, not a crystal ball.</p>
+            <h1 id="dailyBriefHeading">Daily Market Update</h1>
+            <p id="homeSessionNote"></p>
+            <div class="cover-actions">
+                <button class="primary" type="button" onclick="openDailyBriefing()" aria-haspopup="dialog">Open update <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#arrow"></use></svg></button>
+                <button class="cover-secondary" type="button" onclick="showPage('markets')">Explore markets</button>
+            </div>
         </div>
-
-
-        <section class="hero-workflow-preview" aria-labelledby="workflowPreviewTitle">
-            <div class="showcase-stage" aria-label="Illustration of the Turbo Stocks learning dashboard. The chart is decorative and is not market data.">
-                <div class="showcase-orbit showcase-orbit-back" aria-hidden="true"></div>
-                <div class="showcase-orbit showcase-orbit-front" aria-hidden="true"></div>
-                <article class="showcase-float showcase-float-left" aria-hidden="true">
-                    <span class="showcase-chip"><span class="showcase-chip-dot"></span>LEARN</span>
-                    <strong>Build a foundation</strong>
-                    <small>Guided lessons · saved progress</small>
-                </article>
-                <article class="showcase-window" aria-hidden="true">
-                    <div class="showcase-window-top"><span class="showcase-window-brand"><img src="/icons/turbo-mark.svg" alt="" width="23" height="23"><b>Turbo Stocks</b></span><span class="showcase-window-label">STUDY VIEW</span></div>
-                    <div class="showcase-window-content"><div><span class="showcase-kicker">CHART STUDY</span><strong>Read the shape.<br>Ask what changed.</strong><small>Illustrative chart · not market data</small></div>
-                        <svg class="showcase-chart" viewBox="0 0 400 150" role="presentation" focusable="false" aria-hidden="true"><defs><linearGradient id="showcaseFill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#8cc5ff" stop-opacity=".28"/><stop offset="1" stop-color="#8cc5ff" stop-opacity="0"/></linearGradient></defs><path d="M0 120H400M0 82H400M0 44H400" stroke="currentColor" stroke-opacity=".1" stroke-dasharray="3 8"/><path d="M0 113 C24 109 30 100 54 105 S82 93 103 98 S132 67 155 77 S188 90 208 65 S242 73 260 57 S293 61 314 40 S345 48 365 26 S386 37 400 14 L400 150 L0 150Z" fill="url(#showcaseFill)"/><path d="M0 113 C24 109 30 100 54 105 S82 93 103 98 S132 67 155 77 S188 90 208 65 S242 73 260 57 S293 61 314 40 S345 48 365 26 S386 37 400 14" fill="none" stroke="#8cc5ff" stroke-width="3" stroke-linecap="round"/><circle cx="365" cy="26" r="5" fill="#55d0aa" stroke="#d9fff0" stroke-width="2"/></svg>
-                    </div>
-                    <div class="showcase-window-foot"><span><i class="showcase-live-dot"></i>Paper trading · practice only</span><span>Learn → Review</span></div>
-                </article>
-                <article class="showcase-float showcase-float-right" aria-hidden="true"><span class="showcase-chip showcase-chip-mint">PRACTICE</span><strong>Review every decision</strong><small>Paper trades · no real orders</small></article>
-            </div>
-            <div class="workflow-preview-head">
-                <span class="preview-label">YOUR LEARNING LOOP</span>
-                <span class="preview-mark" aria-hidden="true">
-                    <img src="/icons/turbo-mark.svg" alt="" width="42" height="42">
-                </span>
-            </div>
-            <h2 id="workflowPreviewTitle">A clear next step, at every stage.</h2>
-            <p class="workflow-preview-intro">These shortcuts open working parts of Turbo Stocks.</p>
-            <div class="hero-workflow-steps">
-                <button type="button" class="hero-step" onclick="showPage('learn')">
-                    <span class="hero-step-index">01</span><span class="hero-step-copy"><strong>Learn</strong><small>Lessons and quick checks</small></span><span class="hero-step-arrow" aria-hidden="true">↗</span>
-                </button>
-                <button type="button" class="hero-step" onclick="showPage('markets')">
-                    <span class="hero-step-index">02</span><span class="hero-step-copy"><strong>Analyze</strong><small>Charts and study tools</small></span><span class="hero-step-arrow" aria-hidden="true">↗</span>
-                </button>
-                <button type="button" class="hero-step" onclick="showPage('portfolio')">
-                    <span class="hero-step-index">03</span><span class="hero-step-copy"><strong>Practice</strong><small>Paper trades, no real orders</small></span><span class="hero-step-arrow" aria-hidden="true">↗</span>
-                </button>
-                <button type="button" class="hero-step" onclick="showPage('portfolio')">
-                    <span class="hero-step-index">04</span><span class="hero-step-copy"><strong>Review</strong><small>Positions and trade history</small></span><span class="hero-step-arrow" aria-hidden="true">↗</span>
-                </button>
-            </div>
-            <div class="workflow-preview-foot"><span class="workflow-dot" aria-hidden="true"></span>Local demo profiles · no cloud sync</div>
-        </section>
-
-        </div>
-
     </div>
-
-
-    <div class="home-overview" aria-label="Simulated portfolio overview">
-        <article class="stat"><span>Account value</span><strong id="homeAccountValue">$100,000</strong><small>Simulated</small></article>
-        <article class="stat"><span>Buying power</span><strong id="homeBuyingPower">$100,000</strong><small>Available cash</small></article>
-        <article class="stat"><span>Invested value</span><strong id="homeInvestedValue">$0</strong><small>Open positions</small></article>
-        <article class="stat"><span>Open positions</span><strong id="homeOpenPositions">0</strong><small>Paper holdings</small></article>
-    </div>
-
-    <section class="daily-brief-card" aria-labelledby="dailyBriefHeading">
-        <div><span class="eyebrow">A QUICK MARKET CHECK</span><h2 id="dailyBriefHeading">Daily market update</h2>
-        <p>Review the latest available headlines and top movers. Market data may be delayed.</p></div>
-        <button type="button" class="primary" onclick="openDailyBriefing()">Open daily update</button>
-    </section>
-
-
-    <div class="section-head home-section-head">
-
-        <div>
-
-            <span class="eyebrow">
-                WHY TURBO STOCKS
-            </span>
-
-            <h2>
-                Everything in one study cockpit.
-            </h2>
-
-        </div>
-
-    </div>
-
-
-    <div class="feature-grid">
-
-        <article class="feature">
-            <b>01</b>
-            <h3>Understand</h3>
-            <p>
-                Learn the language of stocks,
-                charts, fundamentals and risk.
-            </p>
-        </article>
-
-        <article class="feature">
-            <b>02</b>
-            <h3>Analyze</h3>
-            <p>
-                Study interactive charts and ask Turbo Tutor
-                to explain the indicators and concepts behind them.
-            </p>
-        </article>
-
-        <article class="feature">
-            <b>03</b>
-            <h3>Practice</h3>
-            <p>
-                Test ideas with simulated money
-                instead of real-money trading.
-            </p>
-        </article>
-
-        <article class="feature">
-            <b>04</b>
-            <h3>Review</h3>
-            <p>
-                Track lessons, quizzes, positions
-                and your paper-trading history.
-            </p>
-        </article>
-
-    </div>
-
 
     <div class="dashboard-grid">
-
-        <div class="card">
-
+        <section class="card watch-card" aria-labelledby="watchTitle">
             <div class="card-title">
-
-                <h3>
-                    Study progress
-                </h3>
-
-                <button onclick="showPage('learn')">
-                    Open Learn →
-                </button>
-
+                <h2 id="watchTitle">Watchlist</h2>
+                <div class="watch-actions">
+                    <label class="compact-sort" for="watchlistSort">
+                        <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#sort"></use></svg><span class="visually-hidden">Sort watchlist</span>
+                        <select id="watchlistSort" onchange="renderWatchlist()">
+                            <option value="saved">Saved order</option>
+                            <option value="symbol">Symbol A–Z</option>
+                            <option value="price-desc">Price ↓</option>
+                            <option value="change-desc">Change ↓</option>
+                        </select>
+                    </label>
+                    <button id="watchlistMarkets" class="secondary" type="button" onclick="findSymbol()"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#add"></use></svg> Add<span> symbol</span></button>
+                </div>
             </div>
-
-            <div class="progress-wrap">
-
-                <div
-                    id="homeProgressBar"
-                    class="progress"
-                ></div>
-
+            <div class="watch-toolbar">
+                <div class="segmented" role="group" aria-label="Watchlist price source">
+                    <button type="button" id="practiceView" aria-pressed="true" onclick="setWatchlistMode('practice')">Practice</button>
+                    <button type="button" id="marketView" aria-pressed="false" onclick="setWatchlistMode('market')">Market quotes</button>
+                </div>
+                <button id="watchRefresh" type="button" class="text-button" hidden onclick="refreshWatchlist()"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#refresh"></use></svg> Refresh</button>
             </div>
-
-            <p id="homeProgressText">
-                0% complete
-            </p>
-
-        </div>
-
-
-        <div class="card">
-
-            <div class="card-title">
-
-                <h3>
-                    Paper portfolio
-                </h3>
-
-                <button onclick="showPage('portfolio')">
-                    Open →
-                </button>
-
-            </div>
-
-            <div
-                class="big-number"
-                id="homePortfolio"
-            >
-                $100,000
-            </div>
-
-            <p>
-                Simulated account value
-            </p>
-
-        </div>
-
-
-        <div class="card">
-
-            <div class="card-title">
-
-                <h3>
-                    Watchlist
-                </h3>
-
-                <button id="watchlistMarkets" type="button" onclick="showPage('markets')">
-                    Markets →
-                </button>
-
-            </div>
-
-            <p class="small">Fixed educational sample prices · not current quotes</p>
-            <div class="watchlist-tools">
-                <label for="watchlistSort">Sort watchlist
-                    <select id="watchlistSort" onchange="renderWatchlist()">
-                        <option value="saved">Saved order</option>
-                        <option value="symbol">Symbol A–Z</option>
-                        <option value="price-desc">Sample price: high to low</option>
-                        <option value="change-desc">Sample change: high to low</option>
-                    </select>
-                </label>
-            </div>
+            <p id="watchStatus" role="status" class="small">Fixed sample prices and changes. Charts show 30 fictional sessions.</p>
+            <div class="watch-head" aria-hidden="true"><span>Company</span><span id="watchChartLabel">Study chart</span><span>Price</span><span>Change</span></div>
             <div id="homeWatchlist"></div>
+            <p id="watchActionStatus" class="visually-hidden" role="status"></p>
+        </section>
 
-        </div>
+        <section class="card paper-summary" aria-labelledby="paperSummaryTitle">
+            <div class="card-title">
+                <h2 id="paperSummaryTitle">Paper portfolio</h2>
+                <span class="tag">Simulated</span>
+            </div>
+            <span class="small">Account value</span>
+            <strong class="account-number" id="homeAccountValue">—</strong>
+            <dl class="home-overview">
+                <div><dt>Buying power</dt><dd id="homeBuyingPower">—</dd></div>
+                <div><dt>Invested value</dt><dd id="homeInvestedValue">—</dd></div>
+                <div><dt>Open positions</dt><dd id="homeOpenPositions">—</dd></div>
+            </dl>
+            <button type="button" class="secondary wide" onclick="showPage('portfolio')">View portfolio <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#arrow"></use></svg></button>
+        </section>
 
+        <section class="card home-study" aria-labelledby="workflowPreviewTitle">
+            <div class="card-title">
+                <h2 id="workflowPreviewTitle">Your learning</h2>
+                <button class="text-button" type="button" onclick="showPage('learn')">All lessons <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#arrow"></use></svg></button>
+            </div>
+            <div class="lesson-resume">
+                <div><span class="small" id="homeProgressText"></span>
+                    <div class="progress-wrap"><div id="homeProgressBar" class="progress"></div></div>
+                </div>
+                <button type="button" class="next-lesson" id="nextLesson" onclick="continueLearning()"></button>
+            </div>
+            <div class="study-links">
+                <button type="button" onclick="showPage('markets')"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#markets"></use></svg> Study a chart</button>
+                <button type="button" onclick="goToStudyJournal()"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#journal"></use></svg> Study journal</button>
+                <button type="button" onclick="showPage('ai')"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#chat"></use></svg> Turbo Tutor</button>
+            </div>
+        </section>
+        <section class="card home-events" aria-labelledby="homeEventsHeading">
+            <div class="card-title"><h2 id="homeEventsHeading">Coming up</h2><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#calendar"></use></svg></div>
+            <div id="homeEvents" class="event-list"></div>
+            <button type="button" class="text-button" onclick="showPage('news')">News &amp; calendar <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#arrow"></use></svg></button>
+        </section>
     </div>
-
 </section>
 
-
-<!-- ======================================================
-     MARKETS
-====================================================== -->
-
 <section id="markets-page" class="page">
-
     <div class="section-head">
-
-        <div>
-
-            <span class="eyebrow">
-                MARKETS
-            </span>
-
-            <h2>
-                Explore the market
-            </h2>
-
-            <p>
-                Interactive charts and market study tools.
-            </p>
-
-        </div>
-
-        <div class="inline-search">
-
-            <input
-                id="marketSearch"
-                placeholder="Search symbol..."
-                oninput="renderStocks()"
-            >
-
-        </div>
-
+        <div><h1>Markets</h1><p>Study a company and practice with fixed sample prices.</p></div>
+        <button type="button" class="secondary" onclick="openDailyBriefing()" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#activity"></use></svg> Daily update</button>
     </div>
-
-
     <div class="market-layout">
 
         <div class="card chart-card">
 
-            <div id="stockDetail" class="stock-detail" aria-live="polite"></div>
+            <div id="stockDetail" tabindex="-1" class="stock-detail" role="region" aria-label="Company details" aria-live="polite"></div>
 
-            <details id="marketStudyChart" class="study-chart">
+            <p id="marketQuoteReference" class="small" role="status" hidden></p>
+
+            <details id="marketStudyChart" class="study-chart" open>
                 <summary>Simulated study chart <span data-study-symbol></span></summary>
             </details>
 
@@ -439,7 +272,9 @@
 
             </div>
 
-            <p class="chart-context-note">TradingView supplies this external chart. Paper orders use the fixed educational sample price shown above.</p>
+            <p class="chart-context-note">Data may be delayed. Practice orders use the fixed sample price above.
+                <a id="chartProvider" href="https://www.tradingview.com/chart/?symbol=NASDAQ%3AAAPL" target="_blank" rel="noopener noreferrer">Open TradingView <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#external"></use></svg></a>
+            </p>
 
             <div
                 id="advancedChart"
@@ -449,20 +284,26 @@
             ></div>
         </div>
 
-
         <aside class="card stock-list-card">
 
-            <h3>
-                Symbols
-            </h3>
-
-            <p class="small">Prices in this list are fixed educational samples.</p><div id="stockList"></div>
-
+            <div class="card-title"><h2>Companies</h2><span id="symbolCount" role="status" class="small"></span></div>
+            <div class="inline-search"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#search"></use></svg><input id="marketSearch" type="search" enterkeyhint="go" aria-controls="stockList" aria-label="Search symbols or company names" placeholder="Symbol or company" oninput="renderStocks()"></div>
+            <div class="stock-picker-caption">
+                <p id="stockPriceNote" class="small">Fixed samples for practice</p>
+                <div id="browseCompanies" hidden>
+                    <button type="button" class="secondary" id="earlierCompanies" aria-label="Show previous companies" aria-controls="stockList"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#arrow"></use></svg></button>
+                    <button type="button" class="secondary" id="laterCompanies" aria-label="Show next companies" aria-controls="stockList"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#arrow"></use></svg></button>
+                </div>
+            </div>
+            <div id="stockList" role="group" aria-label="Companies" aria-describedby="stockPriceNote"></div>
         </aside>
 
     </div>
 
-
+    <div class="subheading">
+        <h2>Market comparisons</h2>
+        <span class="small">TradingView prices may be delayed.</span>
+    </div>
     <div class="widget-grid">
 
         <div class="card">
@@ -470,10 +311,10 @@
             <div class="card-title">
 
                 <h3>
-                    Market Overview
+                    Technology stocks
                 </h3>
 
-                <button
+                <button type="button" aria-label="Q&amp;A about the market overview"
                     onclick="askNova(
                         'Explain how to use a market overview widget for studying.'
                     )"
@@ -490,16 +331,15 @@
 
         </div>
 
-
         <div class="card">
 
             <div class="card-title">
 
                 <h3>
-                    US Indices
+                    US index funds
                 </h3>
 
-                <button
+                <button type="button" aria-label="Q&amp;A about US indexes"
                     onclick="askNova(
                         'Teach me how to compare broad US stock indexes and what each represents.'
                     )"
@@ -513,76 +353,78 @@
                 id="marketSummary"
                 class="tv-widget"
             ></div>
+            <p class="small widget-note">These are ETF share prices. <a href="https://www.tradingview.com/markets/indices/quotes-us/" target="_blank" rel="noopener noreferrer">View US index levels on TradingView <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#external"></use></svg></a></p>
 
         </div>
 
     </div>
 
-
     <div class="card heatmap-card">
         <div class="card-title">
             <div>
-                <h3>World stocks</h3>
-                <p>The embedded heatmap shows the widget’s all-US stock universe. TradingView’s separate global screener can scan 70+ markets across 50+ countries; available listings vary by exchange.</p>
+                <h3>US stock heatmap</h3>
+                <p>TradingView groups US stocks by sector. Its global screener covers additional markets.</p>
             </div>
-            <a class="primary button-link" href="https://www.tradingview.com/screener/" target="_blank" rel="noopener noreferrer">Browse global stocks ↗</a>
+            <a class="primary button-link" href="https://www.tradingview.com/screener/" target="_blank" rel="noopener noreferrer">Browse global stocks <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#external"></use></svg></a>
         </div>
         <div id="globalStockHeatmap" class="tv-widget stock-heatmap"></div>
     </div>
 
 </section>
 
-
 <!-- ======================================================
      TRENDING
 ====================================================== -->
 
 <section id="trending-page" class="page">
-
     <div class="section-head">
-
-        <div>
-
-            <span class="eyebrow">
-                DISCOVERY
-            </span>
-
-            <h2>
-                Trending & study ideas
-            </h2>
-
-            <p>
-                Use market movement as a study prompt,
-                not as a guaranteed signal.
-            </p>
-
-            <p class="small">
-                Stock quotes and TradingView widgets reload every 60 seconds while this page is visible. Provider delays may apply.
-            </p>
-
-        </div>
-
+        <div><h1>Trending</h1><p>Compare daily and 30-minute moves in US stocks.</p></div>
+        <button type="button" class="primary" onclick="openDailyBriefing()" aria-haspopup="dialog"><span>Daily <span class="trend-long">market </span>update</span> <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#arrow"></use></svg></button>
     </div>
-
-
+    <section class="card quotes-card" aria-labelledby="quotesHeading">
+        <div class="card-title"><h2 id="quotesHeading">Tracked symbols</h2>
+            <button type="button" class="secondary" id="trendRefresh" onclick="refreshTrendingSymbols()"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#refresh"></use></svg> Refresh</button>
+        </div>
+        <p id="trendingSession" class="session-line"></p>
+        <p id="trendingSymbolsStatus" class="small" role="status">Checking provider quotes…</p>
+        <div class="trend-controls">
+            <div class="segmented list-scope" role="group" aria-label="Trending companies">
+                <button type="button" id="trendAll" aria-pressed="true">All tracked</button>
+                <button type="button" id="trendSaved" aria-pressed="false">My watchlist</button>
+            </div>
+            <label><span class="trend-sort-label">Sort by</span>
+                <span id="shortSort" aria-hidden="true">Day ↓</span>
+                <select id="trendSort" aria-controls="trendingList">
+                    <option value="day-up">Day · highest first</option>
+                    <option value="day-down">Day · lowest first</option>
+                    <option value="half-up">30 min · highest first</option>
+                    <option value="half-down">30 min · lowest first</option>
+                    <option value="symbol">Ticker · A to Z</option>
+                </select>
+            </label>
+        </div>
+        <div id="trendingList"></div>
+        <p class="small">Select a company to study it in Markets. Day change compares the quote to its prior close. Each 30-minute chart shows observed changes on its own scale. Quotes refresh every minute while visible. Paper trades use separate sample prices.</p>
+    </section>
+    <div class="subheading"><h2>Market tools</h2><span class="small">External data from TradingView may be delayed.</span></div>
     <div class="widget-grid trending-widgets">
         <div class="card">
             <div class="card-title">
-                <h3>Top movers</h3>
-                <button onclick="askNova('Explain how to study market movers without chasing price.')">Q&A</button>
+                <h3>Market quotes</h3>
+                <button type="button" aria-label="Q&amp;A about market movers" onclick="askNova('Explain how to study market movers without chasing price.')">Q&A</button>
             </div>
             <div id="moversWidget" class="tv-widget"></div>
+            <p class="small widget-note">Check each symbol’s delay indicator. Scroll across for more columns.</p>
         </div>
 
         <div class="card">
             <div class="card-title">
                 <h3>Economic calendar</h3>
-                <button onclick="askNova('Explain how economic events can affect stocks.')">Q&A</button>
+                <button type="button" aria-label="Q&amp;A about the economic calendar" onclick="askNova('Explain how economic events can affect stocks.')">Q&A</button>
             </div>
             <div id="calendarWidget" class="tv-widget"></div>
+            <p class="small widget-note">TradingView shows events in your device time zone <span id="calendarZone"></span>.</p>
         </div>
-
-
 
         <section class="card mover-panel delta-panel" aria-labelledby="deltaMoversTitle">
             <div class="card-title">
@@ -591,7 +433,7 @@
                     <p>Open Delta by eToro's official “What's Moving?” discovery feature.</p>
                 </div>
             </div>
-            <a class="primary button-link" href="https://delta.app/en/features/discover" target="_blank" rel="noopener noreferrer">View Delta Discover ↗</a>
+            <a class="primary button-link" href="https://delta.app/en/features/discover" target="_blank" rel="noopener noreferrer">View Delta Discover <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#external"></use></svg></a>
             <p class="mover-status">Delta's movers are available inside its app; Delta does not provide a public feed for embedding live movers here.</p>
         </section>
     </div>
@@ -602,73 +444,40 @@
                 <h3>Browse the US stock market</h3>
                 <p>Explore a broad universe of US-listed stocks by sector and market cap.</p>
             </div>
-            <a class="text-link" href="https://www.tradingview.com/heatmap/stock/" target="_blank" rel="noopener noreferrer">Open TradingView ↗</a>
+            <a class="text-link" href="https://www.tradingview.com/heatmap/stock/" target="_blank" rel="noopener noreferrer">Open TradingView <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#external"></use></svg></a>
         </div>
         <div id="stockHeatmap" class="tv-widget stock-heatmap"></div>
     </div>
 
-    <div class="card">
-        <div class="card-title">
-            <h3>Trending symbols</h3>
-            <button onclick="showPage('learn')">Study →</button>
-        </div>
-            <p id="trendingSymbolsStatus" class="mover-status" role="status" aria-live="polite">Loading provider quotes — delay may apply...</p>
-        <div id="trendingList" class="table-list"></div>
-    </div>
-
 </section>
 
-
-<!-- ======================================================
-     PORTFOLIO
-====================================================== -->
-
 <section id="portfolio-page" class="page">
-
     <div class="section-head">
-
-        <div>
-
-            <span class="eyebrow">
-                PAPER PORTFOLIO
-            </span>
-
-            <h2>
-                Your practice account
-            </h2>
-
-            <p>
-                Everything here uses simulated money.
-            </p>
-
-        </div>
-
+        <div><h1>Paper portfolio</h1><p>Simulated money and fixed sample prices. No real orders.</p></div>
         <div class="journal-actions">
-            <button type="button" class="secondary" onclick="goToStudyJournal()">Study journal</button>
-            <button type="button" class="primary" onclick="showPage('markets')">Find a stock</button>
+            <button type="button" class="secondary" onclick="goToStudyJournal()"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#journal"></use></svg> Study journal</button>
+            <button type="button" id="paperOrderShortcut" class="primary" onclick="focusPaperOrder()"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#add"></use></svg> Practice order</button>
         </div>
-
     </div>
-
 
     <div class="stats-grid">
 
         <div class="stat">
-            <span>Total portfolio value <button class="help-trigger" type="button" aria-label="Explain total portfolio value" aria-describedby="portfolioValueHelp" aria-expanded="false"><span aria-hidden="true">i</span><span id="portfolioValueHelp" class="help-content" role="tooltip">Available virtual cash plus holdings valued at this app’s fixed educational sample prices.</span></button></span>
+            <span>Account value <button class="help-trigger" type="button" aria-label="Explain total portfolio value" aria-describedby="portfolioValueHelp" aria-expanded="false"><span aria-hidden="true">i</span><span id="portfolioValueHelp" class="help-content" role="tooltip">Available virtual cash plus holdings valued at this app’s fixed educational sample prices.</span></button></span>
             <strong id="portfolioValue">
                 $100,000
             </strong>
         </div>
 
         <div class="stat">
-            <span>Available virtual cash <button class="help-trigger" type="button" aria-label="Explain available virtual cash" aria-describedby="cashHelp" aria-expanded="false"><span aria-hidden="true">i</span><span id="cashHelp" class="help-content" role="tooltip">Cash currently available for simulated buy orders. This is not real money.</span></button></span>
+            <span>Virtual cash <button class="help-trigger" type="button" aria-label="Explain available virtual cash" aria-describedby="cashHelp" aria-expanded="false"><span aria-hidden="true">i</span><span id="cashHelp" class="help-content" role="tooltip">Cash currently available for simulated buy orders. This is not real money.</span></button></span>
             <strong id="buyingPower">
                 $100,000
             </strong>
         </div>
 
         <div class="stat">
-            <span>Holdings value · sample prices <button class="help-trigger" type="button" aria-label="Explain holdings value" aria-describedby="holdingValueHelp" aria-expanded="false"><span aria-hidden="true">i</span><span id="holdingValueHelp" class="help-content" role="tooltip">The shares you hold multiplied by fixed educational sample prices. These are not current market quotes.</span></button></span>
+            <span>Holdings value <button class="help-trigger" type="button" aria-label="Explain holdings value" aria-describedby="holdingValueHelp" aria-expanded="false"><span aria-hidden="true">i</span><span id="holdingValueHelp" class="help-content" role="tooltip">The shares you hold multiplied by fixed educational sample prices. These are not current market quotes.</span></button></span>
             <strong id="investedValue">
                 $0
             </strong>
@@ -691,33 +500,37 @@
 
     <div class="portfolio-overview">
         <section class="card allocation-card" aria-labelledby="allocationTitle">
-            <div class="card-title"><h3 id="allocationTitle">Account allocation</h3><span class="small">Includes virtual cash</span></div>
-            <p class="small">Each slice shows a share of total simulated account value. The text list gives the same values and percentages.</p>
+            <div class="card-title"><h2 id="allocationTitle">Account allocation</h2><span class="small">Includes virtual cash</span></div>
+            <p class="small">Share of your simulated account at fixed prices.</p>
             <div class="allocation-layout">
                 <div id="portfolioAllocation" class="allocation-chart" role="img" aria-label="Account allocation includes virtual cash"></div>
                 <ul id="allocationLegend" class="allocation-legend" aria-label="Allocation values"></ul>
             </div>
         </section>
         <section class="card metric-explainer" aria-labelledby="metricExplainerTitle">
-            <h3 id="metricExplainerTitle">How to read these numbers</h3>
+            <h2 id="metricExplainerTitle">How to read these numbers</h2>
             <p id="portfolioPerformance" class="small"></p>
-            <p class="small">Total return is not shown: this demo does not retain a complete starting-capital and cash-flow record to support a reliable denominator.</p>
-            <p class="small">All paper prices are fixed educational samples. No daily performance or live quote is used for these calculations.</p>
+            <p class="small">Total return requires a full cash-flow history, which this simulator doesn’t keep.</p>
+
             <div class="concentration-note">
-                <h4>Position concentration</h4>
+                <h3>Position concentration</h3>
                 <p id="portfolioConcentration" class="small"></p>
                 <button type="button" class="secondary" onclick="openLesson('correlation')">Study shared risks</button>
             </div>
         </section>
     </div>
 
-
     <div class="card paper-order-card">
         <div class="card-title">
-            <h3>Practice order</h3>
+            <h2>Practice order</h2>
             <span class="small">Fixed sample prices · simulated money only</span>
         </div>
 
+        <div id="paperRecovery" class="feed-note" hidden>
+            <strong>Your saved portfolio needs attention</strong>
+            <p>We couldn’t read your saved balances. Export the original records before resetting anything. Damaged records may need repair before they can be imported.</p>
+            <button type="button" class="text-button" onclick="exportLocalBackup()">Export a recovery backup</button>
+        </div>
         <form id="paperOrderForm" class="paper-order-form">
             <label for="orderSymbol">Symbol
                 <select id="orderSymbol" required></select>
@@ -729,26 +542,26 @@
                 </select>
             </label>
             <label for="orderShares">Shares
-                <input id="orderShares" type="number" min="0.000001" step="0.000001" value="1" required>
+                <input id="orderShares" type="number" min="0.000001" step="0.000001" value="1" inputmode="decimal" aria-describedby="draftMath" required>
             </label>
-            <button class="primary" type="submit">Review order</button>
+            <button class="primary" type="submit">Review paper order</button>
         </form>
 
-        <p id="orderStatus" class="small" role="status" aria-live="polite"></p>
+        <output id="draftMath" for="orderSymbol orderSide orderShares" aria-atomic="true" hidden></output>
+        <p id="orderStatus" class="small" role="status" aria-live="polite" tabindex="-1"></p>
         <details id="orderStudyChart" class="study-chart">
             <summary>Simulated study chart <span data-study-symbol></span></summary>
         </details>
-        <button class="secondary" type="button" onclick="resetPaperAccount()">Reset paper account</button>
+        <button class="text-button danger" type="button" onclick="resetPaperAccount()">Reset paper account</button>
     </div>
-
 
     <div class="card">
 
         <div class="card-title">
 
-            <h3>
+            <h2>
                 Holdings
-            </h3>
+            </h2>
 
             <button
                 onclick="askNova(
@@ -764,12 +577,11 @@
 
     </div>
 
-
     <section class="card journal-card" aria-labelledby="journalTitle">
         <div class="card-title">
             <div>
-                <h3 id="journalTitle" tabindex="-1">Study journal</h3>
-                <p class="small">Record your reasoning before a paper trade. Come back later to review what you learned. Entries stay with this browser profile and are included in its browser backup.</p>
+                <h2 id="journalTitle" tabindex="-1">Study journal</h2>
+                <p class="small">Write down the evidence and revisit it after a practice trade. Entries stay in this browser and are included in backups.</p>
             </div>
             <button type="button" id="journalNew" class="primary" onclick="startJournalEntry()">New entry</button>
         </div>
@@ -779,15 +591,22 @@
                 <legend id="journalFormTitle">New journal entry</legend>
                 <div class="journal-form-grid">
                     <label>Study question
-                        <input id="journalQuestion" required maxlength="100" placeholder="e.g. What could change my view?">
+                        <textarea id="journalQuestion" rows="2" required maxlength="100" placeholder="e.g. What could change my view?"></textarea>
                     </label>
                     <label>Company (optional)
                         <select id="journalSymbol"><option value="">General market study</option></select>
                     </label>
                 </div>
                 <label>Evidence and plan
-                    <textarea id="journalPlan" rows="3" maxlength="800" required placeholder="What did you observe? What do you plan to practice?"></textarea>
+                    <textarea id="journalPlan" rows="3" maxlength="800" required aria-describedby="journalRoom" placeholder="What did you observe? What do you plan to practice?"></textarea>
                 </label>
+                <div id="journalAttached" hidden>
+                    <div class="row-actions"><strong>Source links</strong>
+                        <button type="button" id="journalExpandLinks" class="text-button">Edit as text</button>
+                    </div>
+                    <div id="journalSources"></div>
+                </div>
+                <small id="journalRoom"></small>
                 <label>Risk or uncertainty (optional)
                     <textarea id="journalRisk" rows="2" maxlength="500" placeholder="What could go differently?"></textarea>
                 </label>
@@ -803,10 +622,10 @@
         </form>
         <div class="journal-toolbar">
             <label class="journal-search">Search journal
-                <input id="journalSearch" type="search" maxlength="120" placeholder="Company, ticker, or keywords" oninput="renderStudyJournal()">
+                <input id="journalSearch" autocomplete="off" type="search" maxlength="120" placeholder="Company, ticker, or keywords" oninput="renderStudyJournal()">
             </label>
             <label>Show entries
-                <select id="journalFilter" onchange="renderStudyJournal()">
+                <select id="journalFilter" autocomplete="off" onchange="renderStudyJournal()">
                     <option value="all">All entries</option>
                     <option value="open">To review</option>
                     <option value="reviewed">Reviewed</option>
@@ -820,26 +639,26 @@
 
     <div class="card">
 
-        <h3>
+        <h2>
             Trade history
-        </h3>
+        </h2>
 
-        <div class="history-tools">
+        <div class="history-tools" id="historyTools">
             <label for="historyFilter">Filter trades
-                <input id="historyFilter" type="search" placeholder="Symbol or buy/sell" oninput="renderTradeHistory()">
+                <input id="historyFilter" autocomplete="off" type="search" placeholder="Symbol or buy/sell" oninput="renderTradeHistory()">
             </label>
             <label for="historySideFilter">Action
-                <select id="historySideFilter" onchange="renderTradeHistory()">
+                <select id="historySideFilter" autocomplete="off" onchange="renderTradeHistory()">
                     <option value="all">All trades</option>
                     <option value="BUY">Buys</option>
                     <option value="SELL">Sells</option>
                 </select>
             </label>
             <label for="historyFromFilter">From
-                <input id="historyFromFilter" type="date" onchange="renderTradeHistory()">
+                <input id="historyFromFilter" autocomplete="off" type="date" onchange="renderTradeHistory()">
             </label>
             <label for="historyToFilter">Through
-                <input id="historyToFilter" type="date" onchange="renderTradeHistory()">
+                <input id="historyToFilter" autocomplete="off" type="date" onchange="renderTradeHistory()">
             </label>
             <button type="button" class="secondary" onclick="clearTradeHistoryFilters()">Clear filters</button>
             <button type="button" onclick="exportTradeHistoryCsv()">Export matching trades CSV</button>
@@ -848,7 +667,7 @@
         <p id="historyExportStatus" class="small" role="status" aria-live="polite"></p>
         <div id="historyViewControls" class="history-view-controls" hidden>
             <label for="historyViewMode">History view
-                <select id="historyViewMode" onchange="changeTradeHistoryView(this.value)">
+                <select id="historyViewMode" autocomplete="off" onchange="changeTradeHistoryView(this.value)">
                     <option value="scroll" id="historyScrollOption">Scrollable list</option>
                     <option value="pages">Pages</option>
                 </select>
@@ -861,10 +680,11 @@
             <button id="historyNextPage" type="button" class="secondary" onclick="stepTradeHistory(1)">Next page</button>
         </nav>
         <div id="tradeHistory"></div>
-        <button type="button" onclick="exportLocalBackup()">Export browser backup</button>
+        <div class="backup-actions"><button type="button" class="secondary" onclick="exportLocalBackup()">Export browser backup</button>
         <label class="backup-import" for="backupImportFile">Import browser backup
             <input id="backupImportFile" type="file" accept="application/json,.json" onchange="importLocalBackup(this)">
         </label>
+        </div>
         <p id="backupStatus" class="small" role="status" aria-live="polite"></p>
         <p class="small">Backup includes local demo profiles and progress. Keep it on your own device.</p>
 
@@ -872,44 +692,31 @@
 
 </section>
 
-
 <!-- ======================================================
      LEARN
 ====================================================== -->
 
 <section id="learn-page" class="page">
-
     <div class="section-head">
-
         <div>
-
-            <span class="eyebrow">
-                TURBO STOCKS ACADEMY
-            </span>
-
-            <h2>
-                Learn, test, apply
-            </h2>
-
-            <p>
-                Build knowledge before making paper-trading decisions.
-            </p>
-
+            <h1>Learn</h1>
+            <p>Follow a path or choose an individual lesson and quiz.</p>
+            <button class="text-button lesson-jump" type="button" onclick="browseLessons()">Browse lessons <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#down"></use></svg></button>
         </div>
-
+        <div class="learning-dashboard">
+            <div>Lesson progress <strong id="learnProgressText">0%</strong></div>
+            <div class="progress-wrap"><div id="learnProgressBar" class="progress"></div></div>
+        </div>
     </div>
-
-
-    <div class="learning-tools">
-        <label class="lesson-search-label" for="lessonSearch">Search lessons</label>
-        <input id="lessonSearch" type="search" placeholder="Search a concept or topic" oninput="renderLessons()">
-    </div>
-
     <section class="learning-paths card" aria-labelledby="learningPathsTitle">
-        <div class="card-title"><div><h3 id="learningPathsTitle">Learning paths</h3><p class="small">Follow a suggested order. Lessons remain available in every filter.</p></div><span id="recommendedNext" class="small" role="status"></span></div>
+        <div class="card-title"><div><h2 id="learningPathsTitle">Learning paths</h2></div><span id="recommendedNext" class="small" role="status"></span></div>
         <div class="path-grid" id="learningPathGrid"></div>
     </section>
 
+    <div class="subheading">
+        <h2>Lesson library</h2>
+        <div class="inline-search"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#search"></use></svg><input id="lessonSearch" aria-label="Search lessons" type="search" placeholder="Search a concept or topic" oninput="renderLessons()"></div>
+    </div>
     <div class="learn-tabs" role="group" aria-label="Filter lessons by topic">
 
         <button
@@ -951,83 +758,49 @@
 
     </div>
 
-
-    <div class="learning-dashboard">
-
-        <div>
-
-            <span>
-                Progress
-            </span>
-
-            <strong id="learnProgressText">
-                0%
-            </strong>
-
-        </div>
-
-        <div class="progress-wrap">
-
-            <div
-                id="learnProgressBar"
-                class="progress"
-            ></div>
-
-        </div>
-
-    </div>
-
-
+    <p class="small" role="status" id="lessonCount"></p>
     <div id="lessonList" class="lesson-grid"></div>
 
 </section>
-
 
 <!-- ======================================================
      NEWS
 ====================================================== -->
 
 <section id="news-page" class="page">
-
     <div class="section-head">
-
-        <div>
-
-            <span class="eyebrow">
-                STUDY NEWS
-            </span>
-
-            <h2>
-                Market news & research
-            </h2>
-
-            <p>
-                Use current headlines as study material.
-            </p>
-
-        </div>
-
-        <button
-            class="secondary"
-            onclick="askNova(
-                'Teach me to critically evaluate a financial news headline.'
-            )"
-        >
-            Headline study
-        </button>
-
+        <div><h1>Market news</h1><p>Check the reporting, publication date and original source.</p></div>
+        <button type="button" class="secondary" onclick="openDailyBriefing()" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#activity"></use></svg> Daily update</button>
     </div>
-
-
+    <div class="news-grid">
+        <section class="card">
+            <div class="card-title"><h2>Headlines</h2>
+                <button type="button" class="secondary" id="newsRefresh" onclick="refreshHeadlines()"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#refresh"></use></svg> Refresh</button>
+            </div>
+            <label class="news-filter"><span>Show</span>
+                <select id="newsSymbol" onchange="refreshHeadlines()"><option value="">US stock market</option></select>
+            </label>
+            <p class="small" id="newsStatus" role="status"></p>
+            <div id="newsPrimary"></div>
+            <div id="newsCompanyEvent"></div>
+            <div id="newsHeadlines" class="headline-list"></div>
+            <button type="button" class="text-button" onclick="askNova('Teach me to critically evaluate a financial news headline.')"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#chat"></use></svg> How to evaluate a headline</button>
+        </section>
+        <section class="card">
+            <div class="card-title"><h2>What to watch</h2><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#calendar"></use></svg></div>
+            <div id="newsEvents" class="event-list"></div>
+            <p class="small">Selected economic releases and company events in Eastern time. Confirm dates with the publisher.</p>
+        </section>
+    </div>
     <div class="card news-widget-card">
 
         <div class="card-title">
 
             <h3>
-                Financial news
+                TradingView news · external feed
             </h3>
 
-            <button
+            <button type="button" aria-label="Q&amp;A about financial news"
                 onclick="askNova(
                     'How should I critically read financial news headlines?'
                 )"
@@ -1037,13 +810,13 @@
 
         </div>
 
+        <p class="small">This feed is independent of the company filter. Check the date on each story.</p>
         <div
             id="newsWidget"
             class="tv-widget news-height"
         ></div>
 
     </div>
-
 
     <div class="article-grid">
 
@@ -1064,7 +837,6 @@
 
         </article>
 
-
         <article class="study-card">
 
             <span>
@@ -1081,7 +853,6 @@
             </p>
 
         </article>
-
 
         <article class="study-card">
 
@@ -1104,7 +875,6 @@
 
 </section>
 
-
 <!-- ======================================================
      OTHER
 ====================================================== -->
@@ -1113,16 +883,16 @@
 
     <div class="section-head">
         <div>
-            <span class="eyebrow">MORE TOOLS</span>
-            <h2>Other</h2>
+
+            <h1>Tools</h1>
             <p>Study with a local AI, review community claims, or open Turbo Home.</p>
         </div>
     </div>
 
     <section class="card device-preview-settings" aria-labelledby="devicePreviewTitle">
-        <h3 id="devicePreviewTitle">Page width preview</h3>
+        <h2 id="devicePreviewTitle">Page width preview</h2>
         <p class="small">Preview common content widths. This does not resize your browser or change its responsive breakpoints.</p>
-        <div class="device-toolbar" role="toolbar" aria-label="Page width preview">
+        <div class="device-toolbar" role="group" aria-label="Page width preview">
             <span class="device-toolbar-label">Preview width</span>
             <div class="device-options">
                 <button type="button" class="active" data-device="desktop" aria-pressed="true" onclick="setDevicePreview('desktop',this)">Desktop</button>
@@ -1137,37 +907,36 @@
     <div class="other-grid">
         <article class="other-tile">
             <span class="lesson-category">PRIVATE · NO API KEY</span>
-            <h3>AI Tutor</h3>
+            <h2>AI Tutor</h2>
             <p>Ask the on-device Qwen tutor questions, practice with quizzes, or continue a prompt in ChatGPT.</p>
             <button class="primary" onclick="showPage('ai')">Open AI Tutor</button>
         </article>
 
         <article class="other-tile">
             <span class="lesson-category">PUBLIC SOURCES · UNVERIFIED</span>
-            <h3>Community Pulse</h3>
+            <h2>Community Pulse</h2>
             <p>Browse public discussion searches and keep a private log of claims to verify.</p>
             <button class="primary" onclick="showPage('community')">Review community claims</button>
         </article>
 
         <article class="other-tile">
             <span class="lesson-category">PROJECT HOME</span>
-            <h3>Turbo Home</h3>
+            <h2>Turbo Home</h2>
             <p>Open the Turbo Home resource site in a new tab.</p>
-            <a class="primary button-link" href="https://sites.google.com/stu.neisd.net/turbohome/home" target="_blank" rel="noopener noreferrer">Open Turbo Home ↗</a>
+            <a class="primary button-link" href="https://sites.google.com/stu.neisd.net/turbohome/home" target="_blank" rel="noopener noreferrer">Open Turbo Home <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#external"></use></svg></a>
             <button class="secondary" type="button" onclick="shareTurboStocks()">Share Turbo Stocks</button>
             <p id="shareStatus" class="small" role="status" aria-live="polite"></p>
         </article>
 
         <article class="other-tile">
             <span class="lesson-category">OWNERSHIP · SOURCES</span>
-            <h3>Copyright & sources</h3>
+            <h2>Copyright & sources</h2>
             <p>Review attribution, project notices, and the downloadable source-integrity manifest.</p>
             <button class="secondary" onclick="showPage('copyright')">Open Copyright</button>
         </article>
     </div>
 
 </section>
-
 
 <!-- ======================================================
      COMMUNITY PULSE
@@ -1178,30 +947,30 @@
     <div class="section-head">
         <div>
             <span class="eyebrow">DISCUSSION RESEARCH</span>
-            <h2>Community Pulse</h2>
+            <h1>Community Pulse</h1>
             <p>Public posts are opinions, not evidence that a stock will rise. Verify claims independently.</p>
         </div>
     </div>
 
     <div class="community-grid">
         <div class="card">
-            <h3>Browse public discussion</h3>
+            <h2>Browse public discussion</h2>
             <p class="small">Searches open on each service. Facebook and Robinhood may require sign-in; private posts are not collected here.</p>
             <div class="community-search">
                 <label for="communitySymbol">Ticker</label>
                 <input id="communitySymbol" maxlength="8" value="AAPL" placeholder="e.g. AAPL">
             </div>
             <div class="community-actions">
-                <button class="secondary" onclick="searchCommunity('stocktwits')">Stocktwits ↗</button>
-                <button class="secondary" onclick="searchCommunity('reddit')">Reddit ↗</button>
-                <button class="secondary" onclick="searchCommunity('facebook')">Facebook public search ↗</button>
-                <button class="secondary" onclick="searchCommunity('robinhood')">Robinhood symbol page ↗</button>
+                <button class="secondary" onclick="searchCommunity('stocktwits')">Stocktwits <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#external"></use></svg></button>
+                <button class="secondary" onclick="searchCommunity('reddit')">Reddit <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#external"></use></svg></button>
+                <button class="secondary" onclick="searchCommunity('facebook')">Facebook public search <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#external"></use></svg></button>
+                <button class="secondary" onclick="searchCommunity('robinhood')">Robinhood symbol page <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#external"></use></svg></button>
             </div>
             <p id="communitySearchStatus" class="small" role="status" aria-live="polite"></p>
         </div>
 
         <div class="card">
-            <h3>Save a claim to review</h3>
+            <h2>Save a claim to review</h2>
             <form id="communityNoteForm" class="community-form" onsubmit="saveCommunityNote(event)">
                 <label for="communityClaimSymbol">Ticker</label>
                 <input id="communityClaimSymbol" maxlength="8" placeholder="e.g. MSFT" required>
@@ -1230,7 +999,7 @@
     <div class="card community-notes-card">
         <div class="card-title">
             <div>
-                <h3>Your saved observations</h3>
+                <h2>Your saved observations</h2>
                 <p class="small">Stored in this browser only. Labels summarize your notes, not market sentiment or future returns.</p>
             </div>
             <div id="communitySummary" class="community-summary" aria-live="polite"></div>
@@ -1240,58 +1009,38 @@
 
 </section>
 
-
 <!-- ======================================================
      AI
 ====================================================== -->
 
 <section id="ai-page" class="page">
-
     <div class="section-head">
-
-        <div>
-
-            <span class="eyebrow">
-                ON-DEVICE MARKET TUTOR
-            </span>
-
-            <h2>
-                Your market study partner
-            </h2>
-
-            <p>
-                The built-in study guide works without downloads. Optional Qwen AI generates text on this device after a model download. Current-news requests may show linked Google News excerpts; paper values use fixed educational samples.
-            </p>
-
-        </div>
-
+        <div><h1>Turbo Tutor</h1><p>Ask about a concept, try a quiz or review a paper trade.</p></div>
+        <button type="button" class="secondary" id="focusedTutor" onclick="askAboutChart()">Study the selected stock</button>
     </div>
-
-
     <div class="ai-layout">
 
         <div class="card ai-chat-card">
 
-            <div
-                id="chat"
-                class="chat"
-            >
-
-                <div class="assistant bubble">
-
-                    <b>
-                        Turbo Tutor
-                    </b>
-
-                    <p>
-                        I’m Turbo Tutor. Ask about a market concept, or type “quiz me.” Answers are labelled as built-in guidance, local-model text, retrieved news, or calculated paper values.
-                    </p>
-
-                </div>
-
+            <div id="chat" role="log" aria-label="Tutor conversation" tabindex="0" class="chat"></div>
+            <div class="tutor-start">
+                <h2>Start with a question</h2>
+                <p>Choose a topic or write your own question. Each answer shows where it came from.</p>
+                <button type="button" class="secondary" onclick="askNova(this.textContent)">
+                    <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#activity"></use></svg>
+                    How do I read market breadth?
+                </button>
+                <button type="button" class="secondary" onclick="askNova(this.textContent)">
+                    <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#clock"></use></svg>
+                    How do the 30-minute scenarios work?
+                </button>
+                <button type="button" class="secondary" onclick="askNova(this.textContent)">
+                    <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#portfolio"></use></svg>
+                    Review my paper portfolio
+                </button>
             </div>
 
-
+            <p id="tutorStatus" class="small" role="status"></p>
             <div class="chat-input">
 
                 <textarea
@@ -1319,40 +1068,19 @@
                     <input id="tutorImageInput" type="file" accept="image/png,image/jpeg,image/webp" onchange="queueTutorImage(this)">
                 </label>
                 <button id="readChartImage" class="secondary" type="button" onclick="readTutorImage()" disabled>Read chart labels locally</button>
-                <span id="imageStudyStatus" class="small" role="status" aria-live="polite">OCR reads visible text only; it does not identify candle shapes.</span>
+                <span id="imageStudyStatus" class="small" role="status" aria-live="polite">Reads visible text only. It can’t interpret candle shapes.</span>
                 <img id="tutorImagePreview" alt="Selected chart image preview" hidden>
             </div>
 
         </div>
 
-
         <aside class="card ai-tools">
 
-            <h3>
+            <h2>
                 Study tools
-            </h3>
+            </h2>
 
-            <div class="local-ai-panel">
-                <button type="button" class="primary wide" id="enableLocalAI" onclick="enableLocalAI()">
-                    Load free on-device AI
-                </button>
-                <p id="tutorStatus" class="small" role="status" aria-live="polite">
-                    Built-in tutor ready. Qwen on-device AI needs WebGPU, about 1 GB of GPU memory, and a one-time model download.
-                </p>
-                <label for="localModelChoice">On-device model</label>
-                <select id="localModelChoice"><option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Compact · lower memory use</option><option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC">Larger · higher memory use</option></select>
-                <p class="small">No API key or credits. First use needs a model download, WebGPU, HTTPS/localhost and sufficient GPU memory. Reload before changing a loaded model.</p>
-                <progress id="tutorProgress" max="100" value="0" hidden></progress>
-            </div>
-
-            <label class="remember-chat-option">
-                <input id="rememberTutorChat" type="checkbox">
-                Remember tutor chat on this browser
-            </label>
-
-            <button class="secondary" type="button" onclick="openInChatGPT()">Continue in ChatGPT ↗</button>
-            <p class="small">Opens ChatGPT separately and copies your draft prompt. Upload chart images there manually; nothing is sent automatically. ChatGPT sign-in and plan limits are separate.</p>
-            <p id="chatGPTStatus" class="small" role="status" aria-live="polite"></p>
+            <div class="tutor-prompts">
             <button type="button" class="secondary" onclick="askNova('Find current market headlines.')">Find market headlines</button>
 
             <button
@@ -1360,7 +1088,7 @@
                     'Quiz me on stock market fundamentals. Ask one question at a time.'
                 )"
             >
-                🧠 Quiz me
+                Quiz me
             </button>
 
             <button
@@ -1368,7 +1096,7 @@
                     'Teach me how to analyze a stock from fundamentals to technical analysis.'
                 )"
             >
-                🔬 Analysis checklist
+                Analysis checklist
             </button>
 
             <button
@@ -1376,7 +1104,7 @@
                     'Explain P/E, EPS, revenue, margins and market cap.'
                 )"
             >
-                📚 Fundamentals
+                Fundamentals
             </button>
 
             <button
@@ -1384,7 +1112,7 @@
                     'Teach me candlesticks, volume, RSI and MACD.'
                 )"
             >
-                📈 Technical analysis
+                Technical analysis
             </button>
 
             <button
@@ -1392,15 +1120,33 @@
                     'Teach me risk management and diversification using paper trading.'
                 )"
             >
-                🛡️ Risk lab
+                Risk lab
             </button>
 
+            </div>
+            <p class="small tutor-search-note">Headline searches use Google News RSS. Keep private details out of search requests.</p>
+            <label class="remember-chat-option">
+                <input id="rememberTutorChat" type="checkbox">
+                Remember tutor chat on this browser
+            </label>
 
-            <p class="small">
-                The model runs on your device after download. It has no live market feed and
-                is for education, not buy/sell recommendations.
-            </p>
+            <button class="secondary" type="button" onclick="openInChatGPT()">Continue in ChatGPT <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#external"></use></svg></button>
+            <p class="small">Copies your draft and opens ChatGPT. You choose what to paste or upload. Separate sign-in and plan limits apply.</p>
+            <p id="chatGPTStatus" class="small" role="status" aria-live="polite"></p>
+            <details class="model-details">
+                <summary>Optional on-device AI</summary>
+            <div class="local-ai-panel">
+                <button type="button" class="primary wide" id="enableLocalAI" onclick="enableLocalAI()">
+                    Load on-device AI
+                </button>
+                <p class="small">On-device AI needs WebGPU, about 1 GB of GPU memory and a one-time model download.</p>
+                <label for="localModelChoice">On-device model</label>
+                <select id="localModelChoice"><option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC">Compact · lower memory use</option><option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC">Larger · higher memory use</option></select>
+                <p class="small">The model has no live market feed. Verify its answers and reload before changing models.</p>
+                <progress id="tutorProgress" max="100" value="0" hidden></progress>
+            </div>
 
+            </details>
         </aside>
 
     </div>
@@ -1412,7 +1158,7 @@
     <div class="section-head">
         <div>
             <span class="eyebrow">OWNERSHIP · ATTRIBUTION · INTEGRITY</span>
-            <h2>Copyright & sources</h2>
+            <h1>Copyright &amp; sources</h1>
             <p>Project notice, third-party attributions, and a downloadable source-integrity snapshot.</p>
         </div>
     </div>
@@ -1420,19 +1166,21 @@
     <div class="copyright-grid">
         <article class="card copyright-notice">
             <span class="lesson-category">PROJECT NOTICE</span>
-            <h3>Turbo Stocks</h3>
+            <h2>Turbo Stocks</h2>
             <p>© <span id="copyrightYear">2026</span> Turbo Stocks. Original app code, lesson text, and interface design are intended to remain with their respective authors.</p>
             <p class="small">A copyright notice and file hash do not prove authorship, create a registration, or replace legal advice. Keep dated source history and original records for stronger provenance.</p>
         </article>
 
         <article class="card">
             <span class="lesson-category">THIRD-PARTY MATERIAL</span>
-            <h3>Attributions</h3>
+            <h2>Attributions</h2>
             <ul class="attribution-list">
                 <li><a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">TradingView</a> supplies embedded charts, market widgets, and their displayed market content. Their marks and data remain theirs; widget terms and attributions apply.</li>
                 <li>TradingView Lightweight Charts™ draws the simulated study charts. <a href="/vendor/lightweight-charts.NOTICE.txt">Lightweight Charts attribution notice</a></li>
                 <li><a href="https://webllm.mlc.ai/" target="_blank" rel="noopener noreferrer">WebLLM</a> runs the local model runtime; <a href="https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC" target="_blank" rel="noopener noreferrer">Qwen2.5 model files</a> are provided separately under their published terms.</li>
-                <li><a href="https://fonts.google.com/specimen/DM+Sans" target="_blank" rel="noopener noreferrer">DM Sans</a> and <a href="https://fonts.google.com/specimen/Space+Grotesk" target="_blank" rel="noopener noreferrer">Space Grotesk</a> are loaded from Google Fonts; font licenses remain with their authors.</li>
+                <li>DM Sans is served locally under the <a href="/vendor/dm-sans.LICENSE.txt">SIL Open Font License</a>.</li>
+                <li>Company symbols from <a href="https://simpleicons.org/" target="_blank" rel="noopener noreferrer">Simple Icons</a> (<a href="/vendor/simple-icons.LICENSE.txt">CC0</a>). Trademarks belong to the respective companies.</li>
+                <li>Regular session hours follow the <a href="https://www.nasdaq.com/market-activity/stock-market-holiday-schedule" target="_blank" rel="noopener noreferrer">Nasdaq</a> and <a href="https://www.nyse.com/trade/hours-calendars" target="_blank" rel="noopener noreferrer">NYSE</a> calendars. This schedule cannot detect unscheduled closures or trading halts.</li>
                 <li>News, discussion posts, logos, and other external materials remain the property of their publishers or owners.</li>
             </ul>
         </article>
@@ -1441,7 +1189,7 @@
     <div class="card fingerprint-card">
         <div class="card-title">
             <div>
-                <h3>Source integrity snapshot</h3>
+                <h2>Source integrity snapshot</h2>
                 <p class="small">Calculates SHA-256 fingerprints for the served HTML, CSS, and JavaScript. This can show whether these files later changed; it is not legal proof of ownership.</p>
             </div>
             <button class="primary" type="button" onclick="generateCopyrightManifest()">Generate & download manifest</button>
@@ -1454,22 +1202,21 @@
 </section>
 
 </main>
-<div id="mobileMoreMenu" class="mobile-more-menu" hidden aria-label="More pages">
+<nav id="mobileMoreMenu" class="mobile-more-menu" hidden aria-label="More pages">
     <button type="button" data-page="trending" onclick="showPage('trending');toggleMobileMore(false)">Trending</button>
     <button type="button" data-page="news" onclick="showPage('news');toggleMobileMore(false)">News</button>
     <button type="button" data-page="ai" onclick="showPage('ai');toggleMobileMore(false)">Tutor</button>
     <button type="button" data-page="community" onclick="showPage('community');toggleMobileMore(false)">Community Pulse</button>
     <button type="button" data-page="other" onclick="showPage('other');toggleMobileMore(false)">Tools</button>
     <button type="button" data-page="copyright" onclick="showPage('copyright');toggleMobileMore(false)">Copyright & sources</button>
-</div>
-<nav class="bottom-nav" aria-label="Mobile navigation">
-    <button type="button" data-page="home" onclick="showPage('home')">⌂<span>Home</span></button>
-    <button type="button" data-page="markets" onclick="showPage('markets')">⌕<span>Markets</span></button>
-    <button type="button" data-page="portfolio" onclick="showPage('portfolio')">▤<span>Portfolio</span></button>
-    <button type="button" data-page="learn" onclick="showPage('learn')">▱<span>Learn</span></button>
-    <button type="button" id="mobileMoreButton" aria-expanded="false" aria-controls="mobileMoreMenu" onclick="toggleMobileMore()">•••<span>More</span></button>
 </nav>
-
+<nav class="bottom-nav" aria-label="Mobile navigation">
+    <button type="button" data-page="home" onclick="showPage('home')"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#home"></use></svg><span>Home</span></button>
+    <button type="button" data-page="markets" onclick="showPage('markets')"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#markets"></use></svg><span>Markets</span></button>
+    <button type="button" data-page="portfolio" onclick="showPage('portfolio')"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#portfolio"></use></svg><span>Portfolio</span></button>
+    <button type="button" data-page="learn" onclick="showPage('learn')"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#learn"></use></svg><span>Learn</span></button>
+    <button type="button" id="mobileMoreButton" aria-expanded="false" aria-controls="mobileMoreMenu" onclick="toggleMobileMore()"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#more"></use></svg><span>More</span></button>
+</nav>
 
 <!-- ======================================================
      SIGN-IN MODAL
@@ -1482,30 +1229,12 @@
 
     <div class="modal-box">
 
-        <button
-            type="button"
-            class="close" aria-label="Close sign in"
-            onclick="closeAuth()"
-        >
-            ×
-        </button>
-
-        <div class="auth-tabs">
-            <button
-                type="button"
-                id="authTabSignIn"
-                class="active"
-                onclick="setAuthMode('signin')"
-            >
-                Sign in
-            </button>
-            <button
-                type="button"
-                id="authTabSignUp"
-                onclick="setAuthMode('signup')"
-            >
-                Create account
-            </button>
+        <div class="sheet-head">
+            <button type="button" class="close" aria-label="Close sign in" onclick="closeAuth()"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#close"></use></svg></button>
+            <div class="auth-tabs">
+                <button type="button" id="authTabSignIn" class="active" onclick="setAuthMode('signin')">Sign in</button>
+                <button type="button" id="authTabSignUp" onclick="setAuthMode('signup')">Create account</button>
+            </div>
         </div>
 
         <h2 id="authTitle">
@@ -1569,9 +1298,9 @@
         </div>
 
         <button
+            id="authSubmit"
             type="submit"
             class="primary wide"
-            id="authSubmit"
         >
             Sign in
         </button>
@@ -1586,25 +1315,119 @@
 
 </div>
 
+<dialog id="paperSwitch" aria-labelledby="paperSwitchTitle" aria-describedby="paperSwitchDetail paperSwitchNote">
+    <form method="dialog">
+        <div class="card-title">
+            <h2 id="paperSwitchTitle">Replace your paper order draft?</h2>
+        </div>
+        <p id="paperSwitchDetail"></p>
+        <p class="small" id="paperSwitchNote">This only changes the practice form. No paper trade will be saved.</p>
+        <div class="row-actions">
+            <button type="submit" value="keep" class="secondary" autofocus>Keep draft</button>
+            <button type="submit" value="replace" class="primary">Replace draft</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="paperReview" aria-labelledby="paperReviewTitle" aria-describedby="paperReviewNote">
+    <form method="dialog">
+        <div class="card-title">
+            <h2 id="paperReviewTitle">Review paper trade</h2>
+            <span class="tag">Simulated</span>
+        </div>
+        <div id="paperReviewCompany" class="company-line"></div>
+        <dl class="paper-review-totals">
+            <div><dt>Fixed sample price</dt><dd id="paperReviewPrice"></dd></div>
+            <div><dt id="paperReviewTotalLabel">Estimated cost</dt><dd id="paperReviewTotal"></dd></div>
+            <div id="paperReviewProfitRow"><dt>Estimated realized P/L</dt><dd id="paperReviewProfit"></dd></div>
+            <div><dt>Shares after trade</dt><dd id="paperReviewShares"></dd></div>
+            <div><dt id="paperWeightLabel">Share of account</dt><dd id="paperReviewWeight"></dd></div>
+            <div><dt>Virtual cash after trade</dt><dd id="paperReviewCash"></dd></div>
+        </dl>
+        <p class="small" id="paperReviewNote">This saves a practice trade in your browser using virtual cash. No fees or real orders.</p>
+        <div class="row-actions">
+            <button type="submit" value="cancel" class="secondary" autofocus>Cancel</button>
+            <button type="submit" value="save" class="primary">Save paper trade</button>
+        </div>
+    </form>
+</dialog>
 
 <!-- ======================================================
      DAILY MARKET BRIEFING
 ====================================================== -->
 <div id="dailyBriefModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="dailyBriefTitle" aria-hidden="true">
     <section class="modal-box daily-brief-modal">
-        <button type="button" class="close" aria-label="Close daily update" onclick="closeDailyBriefing()">×</button>
-        <span class="eyebrow">DAILY MARKET UPDATE</span>
-        <h2 id="dailyBriefTitle">Market news &amp; top movers</h2>
-        <p id="dailyBriefDate" class="small"></p>
-        <p id="dailyBriefStatus" role="status">Open the update to load available provider information.</p>
-        <h3>Market snapshot</h3><p id="dailyBriefSummary"></p>
-        <h3>Top movers</h3><p class="small">Observed change since the previous close, plus a cautious 30-minute scenario from recent 5-, 15-, and 30-minute trends. Dollar and percentage ranges illustrate recent volatility; this unbacktested heuristic is not a validated forecast.</p><div id="dailyBriefMovers" class="daily-brief-list"></div>
-        <h3>Recent headlines</h3><div id="dailyBriefNews" class="daily-brief-list"></div>
-        <p id="dailyBriefSources" class="small"></p>
-        <p class="small">Market data can be delayed or unavailable. Headlines are provider excerpts, not verified recommendations. Paper trading uses separate fixed sample prices.</p>
-        <div class="daily-brief-actions">
-            <button type="button" class="secondary" id="dailyBriefRefresh" aria-disabled="false" onclick="refreshDailyBriefing()">Refresh update</button>
-            <button type="button" class="secondary" onclick="closeDailyBriefing()">Done</button>
+        <div class="brief-header">
+            <div><h2 id="dailyBriefTitle">Daily Market Update</h2><p id="dailyBriefDate" class="small"></p></div>
+            <button type="button" class="secondary" id="dailyBriefRefresh" aria-label="Refresh update" aria-disabled="false" onclick="refreshDailyBriefing()"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#refresh"></use></svg><span>Refresh</span></button>
+            <button type="button" class="close" aria-label="Close daily update" onclick="closeDailyBriefing()"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#close"></use></svg></button>
+        </div>
+        <nav class="brief-shortcuts" aria-label="Jump within the daily update">
+            <button type="button" data-brief-target="snapshotHeading">Snapshot</button>
+            <button type="button" data-brief-target="moversHeading">Movers</button>
+            <button type="button" data-brief-target="briefEventsTitle">Calendar</button>
+            <button type="button" data-brief-target="briefNewsTitle">News</button>
+        </nav>
+        <div class="brief-body" id="dailyBriefBody" tabindex="0" role="region" aria-label="Market update contents">
+            <section class="brief-overview" aria-labelledby="snapshotHeading">
+                <div class="card-title"><h3 id="snapshotHeading" tabindex="-1">Market snapshot</h3><span id="dailyBriefSession" class="session-state"></span></div>
+                <p id="dailyBriefSchedule"></p>
+                <p id="dailyBriefStatus" class="small" role="status" aria-atomic="true"></p>
+                <div class="brief-scope-row">
+                    <div class="segmented list-scope" role="group" aria-label="Snapshot companies">
+                        <button type="button" id="briefAll" aria-pressed="true">All tracked</button>
+                        <button type="button" id="briefSaved" aria-pressed="false">My watchlist</button>
+                    </div>
+                    <span class="small" id="scopeCount" role="status"></span>
+                </div>
+                <div id="dailyBriefBreadth"></div>
+                <p id="dailyBriefSummary" class="small"></p>
+                <div class="brief-comparisons">
+                    <div id="dailyBriefWindows"></div>
+                    <details id="dailyBriefIndices">
+                        <summary>Compare US indexes</summary>
+                        <div id="indexLevels" role="status"></div>
+                    </details>
+                </div>
+                <div id="dailyBriefExcluded"></div>
+            </section>
+            <div class="brief-columns">
+                <section class="brief-movement" aria-labelledby="moversHeading">
+                    <div class="card-title"><h3 id="moversHeading" tabindex="-1">Top movers</h3>
+                        <button type="button" class="text-button" id="viewMoreQuotes"><span>All quotes</span> <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#arrow"></use></svg></button>
+                    </div>
+                    <div class="inspect-company" id="moverPicker" hidden>
+                        <label for="moverSymbol">Inspect<span> company</span></label>
+                        <select id="moverSymbol" aria-controls="moverDetail"></select>
+                        <button type="button" class="text-button" id="readRecap" aria-controls="moverDetail" hidden><span>Recap</span><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#down"></use></svg></button>
+                    </div>
+                    <div id="dailyBriefMovers"></div>
+                    <p class="visually-hidden" role="status" id="moverSelection"></p>
+                    <div id="moverDetail" tabindex="-1" aria-label="Selected mover" role="region" hidden></div>
+                </section>
+                <div class="brief-rail">
+                    <section aria-labelledby="briefEventsTitle">
+                        <div class="card-title"><h3 id="briefEventsTitle" tabindex="-1">What to watch</h3><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#calendar"></use></svg></div>
+                        <div id="dailyBriefEvents" class="event-list"></div>
+                        <p class="small">Selected dates in Eastern time. Confirm with the publisher.</p>
+                    </section>
+                    <section aria-labelledby="briefNewsTitle">
+                        <div class="card-title"><h3 id="briefNewsTitle" tabindex="-1">Recent headlines</h3><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#news"></use></svg></div>
+                        <div id="dailyBriefNews" class="headline-list"></div>
+                    </section>
+                </div>
+            </div>
+            <div class="brief-footer">
+                <details class="brief-explainer">
+                    <summary>How to read this snapshot</summary>
+                    <p class="small">Breadth counts each comparable company in the selected list once. All tracked covers the companies in Markets and leans toward technology. My watchlist uses your saved symbols. Events and general headlines cover the wider market in both views. The median is the middle percentage change. Gainers and losers are ranked by percentage change from the previous close.</p>
+                    <p class="small">During regular hours we compare quotes up to five minutes old plus any reported delay. Outside those hours we show historical prices recorded near the last regular close. Stale and undated quotes are excluded. The 30-minute chart shows observed changes since the first minute, with breaks where a reading is missing. Each chart uses its own scale. Dates and times use US Eastern time.</p>
+                    <p class="small">General headlines favor US market coverage and a mix of publishers. Related reports match the ticker or company name in the headline. Stories can include opinions. Check the reporting and issuer disclosures for evidence. Event schedules can change.</p>
+                </details>
+                <p id="dailyBriefSources" class="small"></p>
+                <p class="small">Quotes can be delayed. Paper trades use fixed educational sample prices. This update is for study only.</p>
+                <button type="button" class="secondary" onclick="closeDailyBriefing()">Done</button>
+            </div>
         </div>
     </section>
 </div>
@@ -1620,17 +1443,10 @@
 
     <div class="modal-box lesson-modal">
 
-        <button
-            type="button" class="close" aria-label="Close lesson"
-            onclick="closeLesson()"
-        >
-            ×
-        </button>
-
-        <span
-            id="lessonCategory"
-            class="eyebrow"
-        ></span>
+        <div class="sheet-head">
+            <button type="button" class="close" aria-label="Close lesson" onclick="closeLesson()"><svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#close"></use></svg></button>
+            <span id="lessonCategory" class="eyebrow"></span>
+        </div>
 
         <h2 id="lessonTitle"></h2>
         <p id="lessonMeta" class="lesson-meta"></p>
@@ -1638,12 +1454,11 @@
 
         <div id="lessonBody"></div>
 
-        <div id="quizArea"></div>
+        <form id="quizArea" onsubmit="submitQuiz(event)" onchange="clearQuizFeedback()"></form>
 
     </div>
 
 </div>
-
 
 <footer>
 
@@ -1651,46 +1466,21 @@
         Turbo Stocks
     </strong>
 
-    <span>
-        Educational paper-trading platform • Not financial advice
-    </span>
+    <span>Educational use only · Paper trades · Saved in this browser</span>
+    <button type="button" class="text-button" onclick="showPage('copyright')">Sources &amp; credits</button>
 
 </footer>
 
-
-<div class="mini-tutor">
-    <section id="miniTutorPanel" class="mini-tutor-panel" aria-label="Quick AI tutor" hidden>
-        <div class="mini-tutor-head">
-            <div>
-                <strong>Turbo Tutor</strong>
-                <span>Study guide · optional local AI</span>
-            </div>
-            <button type="button" class="icon-btn" aria-label="Close quick tutor" onclick="toggleMiniTutor(false)">×</button>
-        </div>
-        <div id="miniTutorMessages" class="mini-tutor-messages" aria-live="polite"></div>
-        <form class="mini-tutor-form" onsubmit="submitMiniTutor(event)">
-            <textarea id="miniTutorInput" rows="2" maxlength="1200" placeholder="Ask a quick market question..."></textarea>
-            <div class="mini-tutor-actions">
-                <button type="submit" class="primary" id="miniTutorSend">Ask</button>
-                <button type="button" class="secondary" onclick="loadLocalAIFromMini()">Load local AI</button>
-                <button type="button" class="secondary" onclick="handoffMiniToChatGPT()">ChatGPT ↗</button>
-            </div>
-        </form>
-        <p id="miniTutorStatus" class="small">Educational only. The compact local model can make mistakes; verify financial facts. No live data or trade advice.</p>
-    </section>
-    <button id="miniTutorLauncher" class="mini-tutor-launcher" type="button" aria-expanded="false" aria-controls="miniTutorPanel" onclick="toggleMiniTutor()">Ask AI</button>
-</div>
-
 <template id="studyChartContent">
     <div class="study-chart-content">
-        <p class="small">These 30 fictional sessions show how to read candles and volume. Paper orders always use the separately listed fixed sample price.</p>
+        <p class="small">These 30 fictional sessions end at the fixed paper price. The sample change compares the last two closes.</p>
         <p data-study-status class="small" role="status" tabindex="-1" hidden></p>
         <button data-study-retry class="secondary" type="button" hidden>Retry interactive chart</button>
         <div data-study-actions class="study-chart-actions" hidden>
             <label><input type="checkbox" data-study-average> Show 5-session moving average</label>
             <button data-study-reset type="button" class="secondary">Reset chart view</button>
         </div>
-        <div class="study-chart-canvas" data-study-canvas aria-hidden="true" hidden></div>
+        <div class="study-chart-canvas" data-study-canvas role="group" aria-label="Interactive simulated price chart. The same prices are available in the data table below." hidden></div>
         <p data-study-summary class="small study-session-summary"></p>
         <details class="study-data-details">
             <summary>Read session data</summary>

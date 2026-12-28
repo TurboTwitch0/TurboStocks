@@ -13,6 +13,7 @@ function harness(store=new Map(),{blocked=false,boot=false}={}) {
         const el={id,value:'',checked:false,hidden:false,disabled:false,textContent:'',style:{},dataset:{},children:[],parentNode:null,
             classList:{add:name=>classes.add(name),remove:name=>classes.delete(name),contains:name=>classes.has(name),toggle(name,force){if(force??!classes.has(name))classes.add(name);else classes.delete(name);return classes.has(name);}},
             setAttribute(name,value){el.attributes[name]=String(value);},getAttribute(name){return el.attributes[name]??null;},attributes:{},getClientRects(){return [1];},addEventListener(){},focus(){document.activeElement=el;},select(){},click(){},reset(){},
+            insertBefore(child,before){const i=el.children.indexOf(before);if(i<0)return el.appendChild(child);el.children.splice(i,0,child);child.parentNode=el;return child;},
             appendChild(child){el.children.push(child);child.parentNode=el;return child;},append(...children){children.forEach(child=>el.appendChild(child));},replaceChildren(...children){el.children=[];children.forEach(child=>el.appendChild(child));},remove(){if(el.parentNode)el.parentNode.children=el.parentNode.children.filter(child=>child!==el);},
             contains(target){return target===el || el.children.some(child=>child.contains(target));},
             querySelector(){return node();},querySelectorAll(){return [];},closest(){return null;}};
@@ -40,7 +41,7 @@ function harness(store=new Map(),{blocked=false,boot=false}={}) {
     const locks={request(name,options,callback){try{return Promise.resolve(callback({name}));}catch(error){return Promise.reject(error);}}};
     const context=vm.createContext({console,TextEncoder,crypto:webcrypto,URL,Blob,Date,AbortSignal,Response,PaperEngine,document,workspaceAuthority:authority,localStorage:storage,location:{hash:'',origin:'http://localhost:3000',hostname:'localhost'},navigator:{onLine:true,locks},MutationObserver:class{constructor(){}observe(){}},requestAnimationFrame:fn=>fn(),setTimeout:(fn,ms)=>{const id=++timer;if(ms<100)fn();else timers.set(id,fn);return id;},clearTimeout:id=>timers.delete(id),setInterval:()=>++timer,clearInterval(){},scrollTo(){},confirm:()=>true,fetch:async()=>new Response('',{status:503}),addEventListener(name,fn){if(!windowEvents.has(name))windowEvents.set(name,[]);windowEvents.get(name).push(fn);}});
     context.window=context;context.isSecureContext=true;context.history={replaceState:(a,b,hash)=>context.location.hash=hash};
-    for(const script of ['app.js','study-journal.js','ui.js'])vm.runInContext(fs.readFileSync('public/'+script,'utf8'),context);
+    for(const script of ['market-clock.js','market-context.js','briefing.js','app.js','study-journal.js','ui.js'])vm.runInContext(fs.readFileSync('public/'+script,'utf8'),context);
     const run=code=>vm.runInContext(code,context);
     if(boot)for(const fn of events.get('DOMContentLoaded')||[])fn();
     return {context,element,store,run,events,windowEvents,timers,storage,authority};

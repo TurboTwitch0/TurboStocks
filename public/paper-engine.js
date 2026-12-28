@@ -30,30 +30,41 @@
         }
         return account;
     }
-    function execute(account, symbol, side, shares, price) {
+    // The form, review dialog and final simulated fill share one calculation.
+    // A preview has no timestamp, history entry or storage side effects.
+    function preview(account, symbol, side, shares, price) {
         if (typeof symbol !== 'string' || !SYMBOL.test(symbol) || !['BUY', 'SELL'].includes(side)) {
             throw new Error('Invalid symbol or order action.');
         }
         if (!validShares(shares)) throw new Error('Enter shares from 0.000001 to 1,000,000,000 with at most six decimal places.');
         if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(shares * price)) throw new Error('Sample price unavailable.');
         validateAccount(account);
-        const next = JSON.parse(JSON.stringify(account));
-        const position = Object.hasOwn(next.positions, symbol) ? next.positions[symbol] : null;
+        const position = Object.hasOwn(account.positions, symbol) ? account.positions[symbol] : null;
         const total = shares * price;
+        const buy = side === 'BUY';
+        const held = position?.shares || 0;
+        if (buy && total > account.cash) throw new Error('Insufficient buying power.');
+        if (!buy && shares > held) throw new Error('You cannot sell more shares than you own.');
+        const remaining = Number((held + (buy ? shares : -shares)).toFixed(6));
+        if (remaining > MAX_SHARES) throw new Error('Position exceeds the supported share limit.');
+        const priorCost = held * (position?.averagePrice || 0);
+        const averagePrice = buy ? (priorCost + total) / remaining : position.averagePrice;
+        const cash = buy ? account.cash - total : account.cash + total;
+        const profit = buy ? 0 : shares * (price - position.averagePrice);
+        if (!Number.isFinite(cash) || !(averagePrice > 0) || !Number.isFinite(averagePrice * remaining) ||
+            !Number.isFinite((account.realizedPnl || 0) + profit)) throw new Error('Order exceeds the supported numeric range.');
+        return {total, cash, profit, remaining, averagePrice};
+    }
+    function execute(account, symbol, side, shares, price) {
+        const {total, cash, profit, remaining, averagePrice} = preview(account, symbol, side, shares, price);
+        const next = JSON.parse(JSON.stringify(account));
+        next.cash = cash;
         if (side === 'BUY') {
-            if (total > next.cash) throw new Error('Insufficient buying power.');
-            const previousShares = position?.shares || 0;
-            const newShares = Number((previousShares + shares).toFixed(6));
-            if (newShares > MAX_SHARES) throw new Error('Position exceeds the supported share limit.');
-            const previousCost = previousShares * (position?.averagePrice || 0);
-            next.positions[symbol] = {shares: newShares, averagePrice:(previousCost + total) / newShares};
-            next.cash -= total;
+            next.positions[symbol] = {shares:remaining, averagePrice};
         } else {
-            if (!position || shares > position.shares) throw new Error('You cannot sell more shares than you own.');
-            next.cash += total;
-            next.realizedPnl = (next.realizedPnl || 0) + shares * (price - position.averagePrice);
-            position.shares = Number((position.shares - shares).toFixed(6));
-            if (position.shares === 0) delete next.positions[symbol];
+            next.realizedPnl = (next.realizedPnl || 0) + profit;
+            if (remaining === 0) delete next.positions[symbol];
+            else next.positions[symbol].shares = remaining;
         }
         next.history.unshift({symbol, side, shares, price, total, timestamp:new Date().toISOString(), source:'Fixed educational sample', fees:0});
         validateAccount(next);
@@ -71,7 +82,7 @@
         if (!Number.isFinite(marketValue + cost + account.cash)) throw new Error('Portfolio valuation exceeds the supported numeric range.');
         return {cash:account.cash, marketValue, cost, value:account.cash + marketValue, unrealizedPnl:marketValue-cost, realizedPnl:account.realizedPnl || 0};
     }
-    const api = {execute, metrics, validateAccount};
+    const api = {preview, execute, metrics, validateAccount};
     if (typeof module !== 'undefined') module.exports = api;
     else root.PaperEngine = api;
 })(globalThis);

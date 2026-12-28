@@ -152,3 +152,47 @@ test("journal entries are scoped to the current profile and included in validate
     assert.match(restored.element("backupStatus").textContent, /Import failed/);
     assert.equal(entries(restored, profileKey)[0].question, "Profile study");
 });
+
+test("journal references show their host and leave unrecognized or unsafe links as text", async () => {
+    const h = harness(new Map(), {boot:true});
+    newEntry(h);
+    h.element("journalPlan").value = [
+        "Quote source · https://quotes.example.test/company?q=AAPL&view=day",
+        "Investor relations · https://investors.example.test/",
+        "Event source · javascript:alert(1)",
+        "Event source · https://trusted.test@attacker.test/",
+        "<a href='javascript:alert(1)'>link</a>",
+        "My own observation · https://my.example.test"
+    ].join("\n");
+    await save(h);
+    const html = h.element("journalList").innerHTML;
+    assert.equal((html.match(/<a /g)||[]).length,2);
+    assert.match(html,/Quote source · quotes\.example\.test/);
+    assert.match(html,/href="https:\/\/quotes\.example\.test\/company\?q=AAPL&amp;view=day"/);
+    assert.match(html,/rel="noopener noreferrer"/);
+    assert.match(html,/&lt;a href/);
+    assert.doesNotMatch(html,/href="(?:javascript:|https:\/\/trusted|https:\/\/my\.)/);
+    assert.equal(h.run("account.history.length"),0);
+});
+
+test("a compact briefing draft round-trips its exact links and leaves unrecognized notes in the editor",async()=>{
+    const h=harness(new Map(),{boot:true});
+    const text="Daily Market Update · Dec 28, 2026\nReview this claim.\nKeep this note intact.";
+    const references="\nInvestor relations · https://investor.apple.com/\nSEC filings · https://www.sec.gov/edgar/browse/?CIK=320193";
+    const draft={question:"What changed?",plan:text+references};
+    h.run("startStockJournalEntry")("AAPL",draft);
+    assert.equal(h.element("journalPlan").value,text);
+    assert.equal(h.element("journalPlan").maxLength,800-references.length);
+    assert.match(h.element("journalSources").innerHTML,/www.sec.gov/);
+    assert.equal(h.run("journalDraft().plan"),draft.plan);
+    await save(h);
+    assert.equal(entries(h)[0].plan,draft.plan);
+    assert.equal(h.element("journalSources").innerHTML,"");
+    assert.equal(h.element("journalPlan").maxLength,800);
+    const custom="Company records"+references;
+    h.run("setJournalPlan")(custom);
+    assert.equal(h.element("journalPlan").value,custom);
+    h.run("setJournalPlan")(text+"\nEvent source · javascript:alert(0)");
+    assert.equal(h.element("journalAttached").hidden,true);
+    assert.match(h.element("journalPlan").value,/javascript/);
+});

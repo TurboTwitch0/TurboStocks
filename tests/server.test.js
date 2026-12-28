@@ -1,6 +1,8 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const {createApp}=require('../backend');
+// Market-sensitive fixtures must run inside a real regular session even on weekends.
+const openTime = Date.parse('2026-12-22T16:30:00Z');
 async function serve(t,options={}) {
-    const app=createApp(options);const server=app.listen(0);await new Promise(resolve=>server.once('listening',resolve));
+    const app=createApp({env:{}, ...options});const server=app.listen(0);await new Promise(resolve=>server.once('listening',resolve));
     t.after(()=>new Promise(resolve=>server.close(resolve)));
     return `http://127.0.0.1:${server.address().port}`;
 }
@@ -34,6 +36,7 @@ test('unsafe article links are removed',async t=>{
     const data=await (await fetch(base+'/api/search?q=links')).json();assert.equal(data.articles[0].link,'');
 });
 test('quotes coalesce concurrent loads and preserve provider time/source',async t=>{
+    t.mock.method(Date, "now", () => openTime);
     let calls=0;const now=Math.floor(Date.now()/1000),timestamps=Array.from({length:31},(_,index)=>now-(30-index)*60),closes=Array.from({length:31},(_,index)=>119.7+index*.01);
     const base=await serve(t,{fetchImpl:async()=>{calls++;await new Promise(resolve=>setTimeout(resolve,10));return Response.json({chart:{result:[{meta:{regularMarketPrice:120,chartPreviousClose:100,regularMarketTime:now,currency:'USD'},timestamp:timestamps,indicators:{quote:[{close:closes}]}}]}});}});
     const data=await Promise.all(Array.from({length:4},()=>fetch(base+'/api/trending-stocks').then(r=>r.json())));
@@ -41,7 +44,7 @@ test('quotes coalesce concurrent loads and preserve provider time/source',async 
     const cached=await(await fetch(base+'/api/trending-stocks')).json();assert.equal(cached.cached,true);assert.equal(calls,12);
 });
 test('cached quotes suppress scenarios when their bars cross the freshness limit without reloading providers', async t => {
-    let clock = Date.now(), calls = 0;
+    let clock = openTime, calls = 0;
     t.mock.method(Date, 'now', () => clock);
     const now = Math.floor(clock / 1000), lastBar = now - 290;
     const timestamp = Array.from({length: 31}, (_, index) => lastBar - (30 - index) * 60);
@@ -70,7 +73,7 @@ test('cached quotes suppress scenarios when their bars cross the freshness limit
     assert.equal(calls, 12, 'scenario expiry does not trigger additional upstream requests');
 });
 test('coalesced quote responses suppress scenarios that expire while another provider request is pending', async t => {
-    let clock = Date.now(), calls = 0, releaseLast, markHeld;
+    let clock = openTime, calls = 0, releaseLast, markHeld;
     t.mock.method(Date, 'now', () => clock);
     const held = new Promise(resolve => { markHeld = resolve; });
     const lastRequest = new Promise(resolve => { releaseLast = resolve; });
@@ -139,6 +142,7 @@ test('missing or malformed provider quote timestamps stay unknown rather than be
     }
 });
 test('recent quotes and intraday bars must describe the same market window for a scenario', async t => {
+    t.mock.method(Date, "now", () => openTime);
     const now = Math.floor(Date.now() / 1000);
     for (const offsetSeconds of [-240, 240, -60]) {
         const timestamp = Array.from({length: 31}, (_, index) => now + offsetSeconds - (30 - index) * 60);
@@ -153,6 +157,7 @@ test('recent quotes and intraday bars must describe the same market window for a
     }
 });
 test('intraday scenarios reject coerced close prices and array timestamps', async t => {
+    t.mock.method(Date, "now", () => openTime);
     const now = Math.floor(Date.now() / 1000);
     for (const variant of ['boolean closes', 'array closes', 'array timestamps']) {
         let timestamp = Array.from({length: 31}, (_, index) => now - (30 - index) * 60);
@@ -170,11 +175,13 @@ test('intraday scenarios reject coerced close prices and array timestamps', asyn
     }
 });
 test('stale quotes do not produce a fresh 30-minute trend scenario',async t=>{
+    t.mock.method(Date, "now", () => openTime);
     const staleTime=Math.floor(Date.now()/1000)-3600,timestamps=Array.from({length:31},(_,index)=>staleTime-(30-index)*60),closes=Array.from({length:31},(_,index)=>100+index*.1);
     const base=await serve(t,{fetchImpl:async()=>Response.json({chart:{result:[{meta:{regularMarketPrice:103,chartPreviousClose:100,regularMarketTime:staleTime,currency:'USD'},timestamp:timestamps,indicators:{quote:[{close:closes}]}}]}})});
     const data=await(await fetch(base+'/api/trending-stocks')).json();assert.equal(data.quotes[0].estimate30m,null);assert.equal(data.quotes[0].priceChange,3);
 });
 test('fresh quote metadata does not make stale intraday bars current', async t => {
+    t.mock.method(Date, "now", () => openTime);
     const now = Math.floor(Date.now() / 1000);
     const timestamp = Array.from({length: 31}, (_, index) => now - 3600 - (30 - index) * 60);
     const close = timestamp.map((_, index) => 100 + index * .1);
@@ -187,6 +194,7 @@ test('fresh quote metadata does not make stale intraday bars current', async t =
     assert.equal(data.quotes[0].estimate30m, null, 'old bars cannot support a current 30-minute scenario');
 });
 test('intraday scenarios reject duplicate or out-of-order bars', async t => {
+    t.mock.method(Date, "now", () => openTime);
     const now = Math.floor(Date.now() / 1000);
     for (const duplicate of [false, true]) {
         const timestamp = Array.from({length: 31}, (_, index) => now - (30 - index) * 60);
@@ -202,6 +210,7 @@ test('intraday scenarios reject duplicate or out-of-order bars', async t => {
     }
 });
 test('scenario timestamps normalize numeric strings but reject missing, invalid, or future history', async t => {
+    t.mock.method(Date, "now", () => openTime);
     const now = Math.floor(Date.now() / 1000);
     for (const variant of ['numeric strings', 'missing latest', 'invalid timestamps', 'future timestamps']) {
         let timestamp = Array.from({length: 31}, (_, index) => now - (30 - index) * 60);
@@ -220,6 +229,7 @@ test('scenario timestamps normalize numeric strings but reject missing, invalid,
     }
 });
 test('30-minute trend scenario follows a decline and exposes the estimated percent move',async t=>{
+    t.mock.method(Date, "now", () => openTime);
     const now=Math.floor(Date.now()/1000),timestamps=Array.from({length:31},(_,index)=>now-(30-index)*60),closes=Array.from({length:31},(_,index)=>120-index*.01);
     const base=await serve(t,{fetchImpl:async()=>Response.json({chart:{result:[{meta:{regularMarketPrice:119.7,chartPreviousClose:120,regularMarketTime:now,currency:'USD'},timestamp:timestamps,indicators:{quote:[{close:closes}]}}]}})});
     const data=await(await fetch(base+'/api/trending-stocks')).json(),estimate=data.quotes[0].estimate30m;

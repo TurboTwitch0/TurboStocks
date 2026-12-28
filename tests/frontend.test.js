@@ -1,98 +1,129 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs');const {harness}=require('./frontend-harness.cjs');
-test('homepage showcase is illustrative, responsive, and keeps real learning actions',()=>{
-    const html=fs.readFileSync('public/index.html','utf8'),css=fs.readFileSync('public/styles.css','utf8');
-    assert.match(html,/Illustrative chart · not market data/);assert.match(html,/aria-label="Illustration of the Turbo Stocks learning dashboard/);
-    for(const page of ['learn','markets','portfolio'])assert.match(html,new RegExp(`showPage\\('${page}'\\)`));
-    assert.match(css,/\.showcase-window[^}]*perspective|\.showcase-stage[^}]*perspective/);assert.match(css,/@media \(max-width:760px\)[\s\S]*?\.showcase-stage/);assert.match(css,/@media \(prefers-reduced-motion:reduce\)/);
-    assert.doesNotMatch(css,/showcase-[^}]*animation:\s*[^;]+infinite/);
+const {session} = require('../public/market-clock');
+function datedArticle(title) {
+    return {title,link:'https://example.test/story',publishedAt:new Date(Date.now()-1000).toISOString()};
+}
+function quoteForSession(symbol='AAPL', price=101) {
+    const now=Date.now(), market=session(now);
+    return {symbol,price,previousPrice:100,currency:"USD",marketTime:new Date(market.isOpen ? now : market.lastCloseAt).toISOString()};
+}
+test('homepage leads with the briefing and exposes working study, watchlist and practice actions',()=>{
+    const html=fs.readFileSync('public/index.html','utf8');
+    const home=html.slice(html.indexOf('<section id="home-page"'),html.indexOf('<section id="markets-page"'));
+    assert.match(home,/Daily Market Update/);
+    for(const fn of ['openDailyBriefing','continueLearning','findSymbol','goToStudyJournal','setWatchlistMode']) assert.ok(home.includes(fn+'('),fn);
+    for(const page of ['learn','markets','portfolio'])assert.match(home,new RegExp("showPage\\('"+page+"'\\)"));
+    assert.match(home,/fictional sessions/i);
+    const h=harness(new Map(),{boot:true});
+    h.run('continueLearning()');assert.equal(h.run("selectedLesson.id"),"stocks101");
+    h.run('closeLesson();goToStudyJournal()');assert.equal(h.context.location.hash,'#portfolio');
 });
-test('home daily briefing is on demand, labels its source and separates live data from sample trading',()=>{
-    const html=fs.readFileSync('public/index.html','utf8'),app=fs.readFileSync('public/app.js','utf8'),css=fs.readFileSync('public/styles.css','utf8');
-    assert.match(html,/onclick="openDailyBriefing\(\)"/);assert.match(html,/id="dailyBriefModal" class="modal" role="dialog" aria-modal="true"/);assert.match(html,/cautious 30-minute scenario from recent 5-, 15-, and 30-minute trends/);
-    assert.match(html,/src="\/icons\/turbo-mark\.svg"/);assert.match(html,/id="workflowPreviewTitle"/);assert.match(html,/Explore learning paths/);
-    assert.match(app,/fetch\("\/api\/trending-stocks"/);assert.match(app,/fetch\("\/api\/search\?q=stock%20market"/);
-    assert.match(app,/createTextNode|textContent = article\.title/);assert.match(app,/quote\.priceChange/);assert.match(app,/quote\.previousPrice/);assert.match(app,/estimate30m/);assert.match(app,/movePercent/);assert.match(app,/directionalAgreement/);assert.match(app,/recent-volatility range/);assert.match(app,/formatQuoteMoney/);assert.match(app,/quotes may be delayed/i);assert.match(app,/fixed sample prices/i);
-    assert.match(app,/function closeDailyBriefing\(\)/);assert.match(css,/\.daily-brief-modal/);
+test('home daily briefing is on demand and keeps provider data separate from sample trading',async t=>{
+    t.mock.method(Date,'now',()=>Date.parse('2026-12-27T17:00:00Z'));
+    const html=fs.readFileSync('public/index.html','utf8');
+    assert.match(html,/id="dailyBriefModal" class="modal" role="dialog" aria-modal="true"/);
+    assert.match(html,/Paper trades use fixed educational sample prices/);
+    const h=harness(new Map(),{boot:true});
+    const calls=[];
+    h.context.fetch=async url=>{
+        calls.push(url);
+        if(url.includes('trending-stocks'))return Response.json({quotes:[quoteForSession()],source:"Test exchange"});
+        return Response.json({articles:[datedArticle("Apple earnings report")],source:"Test news"});
+    };
+    h.run('showPage("home")');assert.equal(calls.length,0);
+    const sample=h.run("stocks.AAPL.price");
+    await h.run('openDailyBriefing()');
+    assert.deepEqual(calls,["/api/trending-stocks","/api/search?q=stock%20market"]);
+    assert.equal(h.run("stocks.AAPL.price"),sample);
+    assert.match(h.element('dailyBriefSources').innerHTML,/Test exchange.*Test news/);
+    assert.match(h.element('moverDetail').innerHTML,/previous close/);
+    assert.match(h.element('moverDetail').innerHTML,/30-minute scenario unavailable/);
+    assert.match(h.element('moverNews').innerHTML,/Apple earnings report/);
 });
-test('daily briefing reports quote and headline availability independently',async()=>{
-    const quote={symbol:'AAPL',name:'Apple',price:101,previousPrice:100,priceChange:1,change:1,marketTime:new Date().toISOString(),currency:'USD',estimate30m:null};
+test('daily briefing reports quote and headline availability independently',async t=>{
+    t.mock.method(Date,'now',()=>Date.parse('2026-12-27T17:00:00Z'));
     const withQuotes=harness(new Map(),{boot:true});withQuotes.context.fetch=async url=>url.includes('/api/trending-stocks')
-        ?Response.json({quotes:[quote],fetchedAt:new Date().toISOString(),source:'Test quote provider',expectedSymbols:1})
+        ?Response.json({quotes:[quoteForSession()],fetchedAt:new Date(Date.now()).toISOString(),source:'Test quote provider',expectedSymbols:1})
         :new Response('',{status:503});
     await withQuotes.run('openDailyBriefing()');
     assert.match(withQuotes.element('dailyBriefStatus').textContent,/Quotes: 1 tracked symbol returned/);assert.match(withQuotes.element('dailyBriefStatus').textContent,/Headlines: unavailable/);
     const withNews=harness(new Map(),{boot:true});withNews.context.fetch=async url=>url.includes('/api/trending-stocks')
         ?new Response('',{status:503})
-        :Response.json({articles:[{title:'Test headline',link:'https://news.example/story',publishedAt:'',summary:''}],source:'Test News'});
+        :Response.json({articles:[datedArticle("Test headline")],source:'Test News'});
     await withNews.run('openDailyBriefing()');
     assert.match(withNews.element('dailyBriefStatus').textContent,/Quotes: unavailable/);assert.match(withNews.element('dailyBriefStatus').textContent,/Headlines: 1 returned/);
 });
-test('daily briefing shows fast headlines while quotes are pending and can refresh after failure',async()=>{
+test('daily briefing shows fast headlines while quotes are pending and can refresh after failure',async t=>{
+    t.mock.method(Date,'now',()=>Date.parse('2026-12-27T17:00:00Z'));
     const h=harness(new Map(),{boot:true});
     let finishQuotes,calls=0;
     h.context.fetch=url=>{
         calls++;
         return url.includes('/api/trending-stocks')
             ?new Promise(resolve=>{finishQuotes=resolve;})
-            :Promise.resolve(Response.json({articles:[{title:'Headline arrived first'}],source:'Fixture news'}));
+            :Promise.resolve(Response.json({articles:[datedArticle("Headline arrived first")],source:'Fixture news'}));
     };
     const loading=h.run('openDailyBriefing()');
     await new Promise(resolve=>setImmediate(resolve));
     assert.match(h.element('dailyBriefStatus').textContent,/Quotes: loading… Headlines: 1 returned/);
-    assert.equal(h.element('dailyBriefNews').children[0].children[0].textContent,'Headline arrived first');
+    assert.match(h.element('dailyBriefNews').innerHTML,/Headline arrived first/);
     assert.equal(h.element('dailyBriefRefresh').getAttribute('aria-disabled'),'true');
     h.run('refreshDailyBriefing()');
     assert.equal(calls,2,'refresh does not start duplicate requests while loading');
     finishQuotes(new Response('',{status:503}));
     await loading;
     assert.equal(h.element('dailyBriefRefresh').getAttribute('aria-disabled'),'false');
-    h.context.fetch=async url=>url.includes('/api/trending-stocks')?Response.json({quotes:[{
-        symbol:'TEST',name:'Fixture quote',change:1,priceChange:null,previousPrice:null,marketTime:'bad',
-        estimate30m:{move:null,low:null,high:null}
-    }]}):new Response('',{status:503});
+    h.context.fetch=async url=>url.includes('/api/trending-stocks')?Response.json({quotes:[
+        {...quoteForSession('AAPL'),marketTime:'bad',estimate30m:{move:null,low:null,high:null}},
+        quoteForSession("NVDA")
+    ]}):new Response('',{status:503});
     await h.run('refreshDailyBriefing()');
-    const [change,,scenario,detail]=h.element('dailyBriefMovers').children[0].children;
-    assert.equal(change.textContent,'+1.00%');
-    assert.match(scenario.textContent,/scenario unavailable/);
-    assert.match(detail.textContent,/Time unavailable/);
-    assert.doesNotMatch(detail.textContent,/previous close|Invalid Date/);
+    assert.match(h.element("dailyBriefMovers").innerHTML,/NVDA/);
+    assert.match(h.element("dailyBriefMovers").innerHTML,/\+1\.00%/);
+    assert.doesNotMatch(h.element("dailyBriefMovers").innerHTML,/AAPL/);
+    assert.match(h.element('moverDetail').innerHTML,/scenario unavailable/);
+    const excluded=h.element('dailyBriefExcluded').innerHTML;
+    assert.match(excluded,/AAPL.*Time unavailable/);
+    assert.doesNotMatch(excluded,/previous close|Invalid Date/);
 });
-test('reopening the daily briefing ignores older responses and keeps the reader focus',async()=>{
+test('reopening the daily briefing ignores older responses and keeps the reader focus',async t=>{
+    t.mock.method(Date,'now',()=>Date.parse('2026-12-27T17:00:00Z'));
     const h=harness(new Map(),{boot:true}),pending=[];
     let focusCount=0;
     h.element('dailyBriefModal').querySelector=()=>({focus(){focusCount++;}});
     h.context.fetch=()=>new Promise(resolve=>pending.push(resolve));
-    h.element('dailyBriefSources').textContent='Sources: old provider';
+    h.element('dailyBriefSources').innerHTML='Sources: old provider';
     const oldRequest=h.run('openDailyBriefing()');
     assert.equal(focusCount,1);
-    assert.equal(h.element('dailyBriefSources').textContent,'Waiting for current providers…');
+    assert.match(h.element('dailyBriefSources').innerHTML,/Waiting for providers/);
     h.run('closeDailyBriefing()');
     const currentRequest=h.run('openDailyBriefing()');
-    pending[2](Response.json({quotes:[{symbol:'NEW',name:'Current quote',change:2}],source:'Current provider'}));
-    pending[3](Response.json({articles:[{title:'Current headline'}],source:'Current news'}));
+    pending[2](Response.json({quotes:[quoteForSession()],source:'Current provider'}));
+    pending[3](Response.json({articles:[datedArticle("Current Apple headline")],source:'Current news'}));
     await currentRequest;
     assert.equal(focusCount,2,'finishing a request must not move keyboard focus');
-    assert.match(h.element('dailyBriefSources').textContent,/Current provider/);
-    assert.equal(h.element('dailyBriefMovers').children.length,1,'one quote is shown once');
-    pending[0](Response.json({quotes:[{symbol:'OLD',name:'Stale quote',change:-2}],source:'Old provider'}));
-    pending[1](Response.json({articles:[{title:'Old headline'}],source:'Old news'}));
+    assert.match(h.element('dailyBriefSources').innerHTML,/Current provider/);
+    assert.equal((h.element('dailyBriefMovers').innerHTML.match(/data-mover="AAPL"/g)||[]).length,1,'one quote is shown once');
+    pending[0](Response.json({quotes:[quoteForSession('NVDA')],source:'Old provider'}));
+    pending[1](Response.json({articles:[datedArticle("Stale headline")],source:'Old news'}));
     await oldRequest;
-    assert.match(h.element('dailyBriefSources').textContent,/Current provider/);
-    assert.doesNotMatch(h.element('dailyBriefSources').textContent,/Old provider/);
-    assert.equal(h.element('dailyBriefNews').children[0].children[0].textContent,'Current headline');
+    assert.match(h.element('dailyBriefSources').innerHTML,/Current provider/);
+    assert.doesNotMatch(h.element('dailyBriefSources').innerHTML,/Old provider/);
+    assert.match(h.element('dailyBriefNews').innerHTML,/Current Apple headline/);
 });
-test('daily briefing recovers independently from malformed providers and counts usable unique records',async()=>{
+test('daily briefing recovers independently from malformed providers and counts usable unique records',async t=>{
+    t.mock.method(Date,'now',()=>Date.parse('2026-12-27T17:00:00Z'));
     const h=harness(new Map(),{boot:true});
-    h.context.fetch=async url=>url.includes('/api/trending-stocks')?Response.json(null):Response.json({articles:[null,{title:'Usable headline'}]});
+    h.context.fetch=async url=>url.includes('/api/trending-stocks')?Response.json(null):Response.json({articles:[null,datedArticle('Usable headline'),{title:"Missing source"}]});
     await h.run('openDailyBriefing()');
     assert.match(h.element('dailyBriefStatus').textContent,/Quotes: unavailable/);
     assert.match(h.element('dailyBriefStatus').textContent,/Headlines: 1 returned/);
-    assert.equal(h.element('dailyBriefNews').children[0].children[0].textContent,'Usable headline');
-    h.context.fetch=async url=>url.includes('/api/trending-stocks')?Response.json({quotes:[null,{symbol:'AAPL',name:'Apple',change:1},{symbol:'AAPL',name:'Duplicate',change:1},{symbol:'MSFT',change:null},{symbol:'NVDA',name:'Nvidia',change:-1}]}):Response.json({articles:null});
+    assert.match(h.element('dailyBriefNews').innerHTML,/Usable headline/);
+    h.context.fetch=async url=>url.includes('/api/trending-stocks')?Response.json({quotes:[null,quoteForSession(),quoteForSession(),{symbol:'MSFT',change:null},quoteForSession('NVDA',99)]}):Response.json({articles:null});
     await h.run('openDailyBriefing()');
     assert.match(h.element('dailyBriefStatus').textContent,/Quotes: 2 tracked symbols returned/);
     assert.match(h.element('dailyBriefStatus').textContent,/Headlines: unavailable/);
-    assert.equal(h.element('dailyBriefMovers').children.length,2);
+    assert.equal((h.element('dailyBriefMovers').innerHTML.match(/data-mover=/g)||[]).length,2);
 });
 async function signup(h,email='student@example.com') {
     h.element('profileName').value='Student';h.element('profileEmail').value=email;h.element('profilePassword').value='unique-demo-pass';h.element('profilePassword2').value='unique-demo-pass';h.run('authMode="signup"');await h.run('submitAuth()');
@@ -110,7 +141,7 @@ test('signup, wrong password, signin, signout and restored session',async()=>{
 });
 test('sign-in uses a native form and local sign-out never claims success after storage failure',async()=>{
     const h=harness(new Map(),{boot:true}),html=fs.readFileSync('public/index.html','utf8');
-    assert.match(html,/<form id="localAuthForm">[\s\S]*id="profileEmail"[\s\S]*id="profilePassword"[\s\S]*id="authSubmit"[\s\S]*type="submit"/);
+    assert.match(html,/<form id="localAuthForm">[\s\S]*id="profileEmail"[\s\S]*id="profilePassword"[\s\S]*id="authSubmit"[^>]*type="submit"/);
     h.run('setAuthMode("signin")');assert.equal(h.element('profileName').required,false);assert.equal(h.element('profilePassword2').required,false);
     await signup(h);h.storage.removeItem=()=>{throw new Error('Blocked')};h.run('signOut()');
     assert.equal(h.store.get('novaSession'),'student@example.com');assert.equal(h.run('profile.email'),'student@example.com');assert.match(h.element('storageStatus').textContent,/still active/);
@@ -320,6 +351,18 @@ test('portfolio presents sample-price cost basis, P/L and textual cash-inclusive
     assert.match(h.element('positions').innerHTML,/Fixed sample/);
     assert.match(h.element('portfolioPerformance').textContent,/fixed educational sample prices/);
     assert.match(h.element('portfolioConcentration').textContent,/AAPL.*100% of invested holdings and 0\.5% of the account including virtual cash/);
+});
+
+test('cash and position weights retain small fractional holdings and handle an empty account',()=>{
+    const h=harness(new Map(),{boot:true});
+    assert.equal(h.run('allocationShare(0,0)'),'—');
+    assert.equal(h.run('allocationShare(0,100)'),'0%');
+    assert.equal(h.run('allocationShare(100,100)'),'100%');
+    assert.equal(h.run('allocationShare(1,1000)'),'0.1%');
+    assert.equal(h.run('allocationShare(50,100000)'),'<0.1%');
+    assert.equal(h.run('allocationShare(99950,100000)'),'>99.9%');
+    h.run('account=PaperEngine.execute(account,"AAPL","BUY",0.000001,255);renderPortfolio()');
+    assert.match(h.element('portfolioConcentration').textContent,/<0\.1% of the account/);
 });
 
 test('learning paths preserve existing ids and every lesson has an objective and explanation',()=>{
@@ -624,4 +667,16 @@ test('lesson answers belong to a named question group and saved feedback is anno
     assert.match(h.element('quizResult').innerHTML, /Lesson complete!/);
     assert.equal(h.run('lessonProgress[lessons[0].id].percent'), 100);
     assert.equal(h.run('account.history.length'), 0);
+});
+
+
+test("next lesson stays in path order, skips completed lessons and wraps only when needed",()=>{
+    const h = harness();
+    assert.equal(h.run('nextLesson("stocks101").id'),"marketcap");
+    h.run('lessonProgress.marketcap={completed:true}');
+    assert.equal(h.run('nextLesson("stocks101").id'),"dividends");
+    assert.equal(h.run('nextLesson("responsible-ai").id'),"stocks101");
+    h.run('lessonProgress=Object.fromEntries(lessons.map(l=>[l.id,{completed:true}]))');
+    assert.equal(h.run('nextLesson("stocks101")'),undefined);
+    assert.equal(h.run('nextLesson()'),undefined);
 });

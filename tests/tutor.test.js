@@ -50,8 +50,11 @@ test("teaching prompts need no news endpoint and current headlines retain valida
     h.context.fetch = async url => {
         urls.push(url);
         return Response.json({ articles: [
-            { title:"Synthetic market headline", link:"https://example.test/story" },
-            { title:"Unusable headline", link:"javascript:alert(1)" }
+            { title:"Synthetic market headline", link:"https://example.test/story",publisher:"Fixture source",publishedAt:new Date(Date.now()-60000).toISOString() },
+            { title:"Undated",link:"https://example.test/undated" },
+            { title:"Too old",link:"https://example.test/old",publishedAt:new Date(Date.now()-6*86400000).toISOString() },
+            { title:"Future time",link:"https://example.test/future",publishedAt:new Date(Date.now()+60000).toISOString() },
+            { title:"Unusable headline", link:"javascript:alert(1)",publishedAt:new Date(Date.now()-60000).toISOString() }
         ] });
     };
     await h.run('sendAI("Explain earnings per share and current liabilities.")');
@@ -60,7 +63,10 @@ test("teaching prompts need no news endpoint and current headlines retain valida
     await h.run('sendAI("Find current market headlines.")');
     assert.equal(urls.length, 1);
     assert.match(h.run("chatHistory.at(-1).content"), /Synthetic market headline/);
-    assert.doesNotMatch(h.run("chatHistory.at(-1).content"), /Unusable headline/);
+    assert.equal(urls[0],"/api/search?q=stock%20market");
+    assert.match(h.run("chatHistory.at(-1).content"), /Fixture source/);
+    assert.equal(h.run("chatHistory.at(-1).sources.length"),1);
+    assert.doesNotMatch(h.run("chatHistory.at(-1).content"), /Unusable headline|Undated|Too old|Future time/);
     assert.equal(h.run("chatHistory.at(-1).mode"), "guide-news");
     await h.run('sendAI("Can you give me another example?")');
     assert.equal(urls.length, 1);
@@ -74,15 +80,20 @@ test("teaching prompts need no news endpoint and current headlines retain valida
 
 test("timely ticker questions get sources and explicit forecasts avoid model generation", async () => {
     const h=harness();
-    let searches=0;
-    h.context.fetch=async()=>{
-        searches++;
-        return Response.json({articles:[{title:"Synthetic company headline",link:"https://example.test/source"}]});
+    const searches=[];
+    h.context.fetch=async url=>{
+        searches.push(url);
+        const publishedAt = new Date(Date.now()-60000).toISOString();
+        return Response.json({articles:[
+            {title:"Unrelated Tesla story",link:"https://example.test/other",publishedAt},
+            {title:"Synthetic Apple headline",link:"https://example.test/source",publishedAt}
+        ]});
     };
     h.run('localEngine={};modelAttempts=0;generateLocalAnswer=async()=>{modelAttempts++;return "Unsafe fixture";}');
     await h.run('sendAI("What happened to AAPL today?")');
     await h.run('sendAI("What are current earnings for Apple?")');
-    assert.equal(searches,2);
+    assert.deepEqual(searches,["/api/search?symbol=AAPL","/api/search?symbol=AAPL"]);
+    assert.doesNotMatch(h.run("chatHistory.at(-1).content"), /Tesla/);
     assert.equal(h.run("chatHistory.at(-1).mode"),"guide-news");
     await h.run('sendAI("Will AAPL go up tomorrow?")');
     assert.match(h.run("chatHistory.at(-1).content"),/Future prices are uncertain/);
@@ -133,4 +144,29 @@ test("chat backups accept legacy unlabeled records and keep validated reply labe
     assert.ok(modes.includes("Built-in study guide"));
     assert.equal(reopened.run("chatHistory[1].mode"),undefined);
     assert.doesNotThrow(()=>reopened.run("validateBackup(backupPayload(snapshotAppData()))"));
+});
+
+test("market shortcuts have guide answers without a model or a request to a news feed", async () => {
+    const h=harness(new Map(),{boot:true});
+    h.run('localEngine={};modelAttempts=0;generateLocalAnswer=async()=>{modelAttempts++;return "Unexpected model answer";}');
+    let requests=0;
+    h.context.fetch=async()=>{ requests++; return new Response("",{status:502}); };
+    for(const [question,expected] of [
+        ["Explain how to use a market overview widget for studying.", /Reading market breadth/],
+        ["Teach me how to compare broad US stock indexes and what each represents.", /Nasdaq-100/],
+        ["Explain how to study market movers without chasing price.", /previous close/],
+        ["Explain how economic events can affect stocks.", /release date/],
+        ["What does a 30-minute scenario mean?", /no assigned probabilities/]
+    ]) {
+        await h.run("sendAI(" + JSON.stringify(question) + ")");
+        assert.match(h.run("chatHistory.at(-1).content"),expected);
+        assert.equal(h.run("chatHistory.at(-1).mode"),"guide");
+    }
+    await h.run('sendAI("Explain what I should study when looking at the NVDA chart. Discuss trend, volume, RSI and MACD.")');
+    const answer=h.run("chatHistory.at(-1).content");
+    assert.match(answer,/Studying the NVDA chart/);
+    assert.match(answer,/fictional/);
+    assert.match(answer,/cannot see their current candles/);
+    assert.equal(h.run("modelAttempts"),0);
+    assert.equal(requests,0);
 });

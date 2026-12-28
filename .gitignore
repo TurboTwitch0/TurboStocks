@@ -8,3 +8,5 @@ turbo-stocks-recovery-backup*.json
 turbo-stocks-trade-history*.csv
 *.log
 .DS_Store
+/test-results/
+/playwright-report/

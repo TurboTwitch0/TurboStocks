@@ -73,6 +73,17 @@ test('fictional OHLC and volume are stable by symbol and remain positive and chr
     assert.ok(buildSampleBars('LOW', 0.01).every(bar => bar.low >= 0.01));
 });
 
+test('all practice series end at the fixed paper quote and match the displayed daily change', () => {
+    const app = harness();
+    for (const {symbol, price, change} of app.run("Object.values(stocks)")) {
+        const bars = buildSampleBars(symbol, price, change);
+        assert.equal(bars.at(-1).close, price, symbol);
+        assert.equal(((price / bars.at(-2).close - 1) * 100).toFixed(2), change.toFixed(2), symbol);
+        assert.ok(bars.every(bar => bar.low > 0 && bar.high >= Math.max(bar.close, bar.open)
+            && bar.low <= Math.min(bar.close, bar.open)), symbol);
+    }
+});
+
 test('the five-session average starts at session five and only uses trailing closes', () => {
     const bars = Array.from({ length: 7 }, (_, index) => ({ time: index + 1, close: index + 1 }));
     assert.deepEqual(buildMovingAverage(bars), [{ time: 5, value: 3 }, { time: 6, value: 4 }, { time: 7, value: 5 }]);

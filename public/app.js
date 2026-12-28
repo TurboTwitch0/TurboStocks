@@ -14,7 +14,7 @@ let legacySessionEmail = null;
 
 /* =========================================================
    STOCK DATA
-   Frontend fallback/demo data.
+   Fixed educational samples. Provider quotes never enter the trading engine.
 ========================================================= */
 
 const stocks = {
@@ -167,12 +167,11 @@ let widgetsReady = {
 };
 
 let trendingWidgetsRefreshTimer = null;
-let trendingWidgetsLoadedAt = 0;
-let trendingQuotesInProgress = false;
 let newsWidgetLoadedDate = "";
 let newsRefreshTimer = null;
-let chartLoadTimer = null;
 let paperOrderPending = false;
+let activePaperReview = null;
+let activePaperSwitch = null;
 
 const validPages = [
     "home",
@@ -331,7 +330,7 @@ function restoreAccount(raw) {
         return raw;
     }catch{
         portfolioRecovery=true;
-        reportStorage("Saved portfolio is damaged. Displayed balances are temporary. Export a backup, then reset the paper account. Original data is retained.");
+        reportStorage("Saved portfolio is damaged. Your original data is retained. Export a backup in Portfolio before resetting.");
         return defaultAccount();
     }
 }
@@ -342,7 +341,7 @@ function restoreProgress(raw) {
 function guestState() {
     const saved=getLocal("turboGuestStateV2");
     if(saved!==null){
-        try{const parsed=JSON.parse(saved);if(!validRecord(parsed))throw new Error();return parsed;}
+        try{const parsed=JSON.parse(saved);if(!validRecord(parsed?.account))throw new Error();return parsed;}
         catch{return {account:{},lessonProgress:{}};}
     }
     return {account:readJSON("novaGuestAccount",getLocal("novaGuestAccount")===null?null:{}),lessonProgress:readJSON("novaGuestLessons",{})};
@@ -365,6 +364,7 @@ function restoreCommunityNotes() {
     communityNotes=Array.isArray(saved)?saved.filter(note=>validRecord(note) && /^[A-Za-z0-9_-]{1,80}$/.test(note.id) && isCommunityTicker(note.symbol) && typeof note.claim==="string" && typeof note.source==="string" && ["bullish","mixed","bearish","unverified"].includes(note.tone)).slice(0,80).map(note=>({...note,claim:note.claim.slice(0,600),source:note.source.slice(0,80)})):[];
 }
 function resetWorkspace() {
+    resetPaperDraft();
     generationEpoch++;
     activeTutorAbortController?.abort();
     if(localEngine && tutorIsGenerating){try{localEngine.interruptGenerate();}catch{}}
@@ -473,13 +473,16 @@ function restoreSession() {
 function refreshWorkspaceFromStorage() {
     const actor=profile?.email||null,unsavedChat=chatHistory.length>0&&JSON.stringify(chatHistory.slice(-40))!==tutorHistorySnapshot;
     restoreSession();
+    if (activePaperReview && !isCurrentPaperReview(activePaperReview)) $("paperReview").close("changed");
+    if (activePaperSwitch && !isCurrentPaperReview(activePaperSwitch)) $("paperSwitch").close("keep");
     if(actor!==(profile?.email||null))resetWorkspace();
     else{
         restoreCommunityNotes();
         if(!unsavedChat){$("chat")?.replaceChildren();restoreTutorHistory();renderMiniTutorMessages();}
         window.refreshStudyJournal?.();
     }
-    updateProfileButton();updateDashboard();renderPortfolio();renderLessons();renderCommunityNotes();updateLessonProgress();
+    if ($("themeToggle").getAttribute("aria-busy") !== "true") applyTheme(getLocal("novaTheme"));
+    updateProfileButton();updateDashboard();renderPortfolio();renderStockDetail();renderLessons();renderCommunityNotes();updateLessonProgress();
 }
 
 let profile = null;
@@ -968,6 +971,14 @@ function $(id) {
 }
 
 
+function icon(name) {
+    return `<svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#${name}"></use></svg>`;
+}
+
+function companyMark(symbol) {
+    return `<span class="company-mark" data-logo="${symbol}" aria-hidden="true"><svg><use href="/vendor/companies.svg#${symbol}"></use></svg></span>`;
+}
+
 function money(value) {
 
     return Number(value || 0)
@@ -1014,6 +1025,17 @@ function saveEverything() {
    NAVIGATION
 ========================================================= */
 
+function showPageFromHistory(page) {
+    const symbol = history.state?.turboSymbol;
+    if (page === "markets" && typeof symbol === "string" && Object.hasOwn(stocks,symbol)) {
+        selectCompany(symbol);
+    }
+    if (page === "news" && typeof symbol === "string") {
+        $("newsSymbol").value = Object.hasOwn(stocks,symbol) ? symbol : "";
+    }
+    showPage(page);
+}
+
 function showPage(page) {
 
     const previousFocus = document.activeElement;
@@ -1023,7 +1045,11 @@ function showPage(page) {
     }
 
     toggleMobileMore(false);
-
+    if (!$("miniTutorPanel").hidden) toggleMiniTutor(false, false);
+    toggleHeaderSearch(false);
+    closeGlobalSearch();
+    document.body.dataset.page = page;
+    document.title = (page === "ai" ? "Tutor" : page === "other" ? "Tools" : page[0].toUpperCase() + page.slice(1)) + " · Turbo Stocks";
 
     document
         .querySelectorAll(".page")
@@ -1040,9 +1066,9 @@ function showPage(page) {
 
 
     document
-        .querySelectorAll("#mainNav [data-page], .bottom-nav [data-page]")
+        .querySelectorAll("#mainNav [data-page], .bottom-nav [data-page], #mobileMoreMenu [data-page]")
         .forEach(button => {
-            const activePage = ["community", "copyright", "trending", "news", "ai", "other"].includes(page)
+            const activePage = !button.closest("#mobileMoreMenu") && ["community", "copyright", "trending", "news", "ai", "other"].includes(page)
                 ? (button.closest(".bottom-nav") ? "more" : (page === "community" || page === "copyright" ? "other" : page))
                 : page;
             button.classList.toggle(
@@ -1061,8 +1087,12 @@ function showPage(page) {
 
     const nextHash = `#${page}`;
 
-    if (location.hash !== nextHash) {
-        history.replaceState(null, "", nextHash);
+    const state = page === "markets" ? {turboSymbol:currentSymbol} :
+        page === "news" ? {turboSymbol:$("newsSymbol").value} : null;
+    if (location.hash !== nextHash && location.hash && typeof history.pushState === "function") {
+        history.pushState(state, "", nextHash);
+    } else if (location.hash !== nextHash || (state && history.state?.turboSymbol !== state.turboSymbol)) {
+        history.replaceState(state, "", nextHash);
     }
 
 
@@ -1080,52 +1110,55 @@ function showPage(page) {
     }
 
 
-    requestAnimationFrame(() => {
-
-        setTimeout(() => {
-
-            if (page === "markets") {
-                renderStocks();
-                loadTradingView();
-                loadTradingViewWidgets();
-            }
-
-            if (page === "trending") {
-                loadTrendingWidgets();
-            }
-
-            if (page === "news") {
-                loadNewsWidget();
-            }
-
-            if (page === "portfolio") {
-                renderPortfolio();
-                updateOrderStudyChart();
-            }
-
-            if (page === "learn") {
-                renderLessons();
-                updateLessonProgress();
-            }
-
-            if (page === "community") {
-                renderCommunityNotes();
-            }
-
-            if (page === "copyright") {
-                $("copyrightYear").textContent = new Date().getFullYear();
-            }
-
-            if (page === "home") {
-                updateDashboard();
-            }
-
-        }, 40);
-
-    });
-
+    switch (page) {
+        case "markets":
+            renderStocks();
+            loadTradingView();
+            loadTradingViewWidgets();
+            break;
+        case "trending": loadTrendingWidgets(); break;
+        case "news":
+            refreshHeadlines();
+            loadNewsWidget();
+            break;
+        case "portfolio":
+            renderPortfolio();
+            updateOrderStudyChart();
+            break;
+        case "learn":
+            renderLessons();
+            updateLessonProgress();
+            break;
+        case "ai":
+            if ($("chat").dataset.revealLast) revealTutorReply($("chat"));
+            break;
+        case "community": renderCommunityNotes(); break;
+        case "copyright": $("copyrightYear").textContent = new Date().getFullYear(); break;
+        case "home": updateDashboard(); break;
+    }
 }
 
+function toggleHeaderSearch(force) {
+    const button = $("searchToggle");
+    const open = force ?? button.getAttribute("aria-expanded") !== "true";
+    button.setAttribute("aria-expanded", String(open));
+    $("headerSearch").classList.toggle("is-open",open);
+    if (open) {
+        toggleMobileMore(false);
+        $("globalSearch").focus();
+    } else closeGlobalSearch();
+}
+
+function findSymbol() {
+    $("marketSearch").value = "";
+    showPage("markets");
+    $("marketSearch").focus();
+}
+
+function focusPaperOrder() {
+    $("paperOrderForm").scrollIntoView?.({block:"center"});
+    $("orderSymbol").focus({preventScroll:true});
+}
 
 function setDevicePreview(device, button) {
 
@@ -1163,19 +1196,8 @@ function setDevicePreview(device, button) {
 
 function updateDashboard() {
 
-    const value =
-        getPortfolioValue();
-
-
-    if ($("homePortfolio")) {
-
-        $("homePortfolio")
-            .textContent =
-            money(value);
-
-    }
-
     try {
+        if (portfolioRecovery) throw new Error("Saved balances are unavailable.");
         const prices=Object.fromEntries(Object.entries(stocks).map(([symbol,stock])=>[symbol,stock.price]));
         const metrics=window.PaperEngine.metrics(account,prices);
         $("homeAccountValue").textContent=money(metrics.value);
@@ -1200,6 +1222,7 @@ function toggleMobileMore(force) {
     const returnFocus=!open && typeof menu.contains==="function" && menu.contains(document.activeElement);
     menu.hidden=!open;
     button.setAttribute("aria-expanded",String(open));
+    document.body.classList.toggle("more-open",open);
     if(open) menu.querySelector("button")?.focus({preventScroll:true});
     else if(returnFocus) button.focus({preventScroll:true});
 }
@@ -1243,10 +1266,23 @@ function toggleWatchlistNow(symbol) {
 
     try{saveEverything();}catch(error){account=previousAccount;reportStorage(error.message);return;}
 
-    afterDataCommit(() => { renderWatchlist(); renderStocks(); });
+    afterDataCommit(() => {
+        renderWatchlist();
+        renderStocks();
+        $("watchActionStatus").textContent = symbol + (account.watchlist.includes(symbol) ? " added to watchlist." : " removed from watchlist.");
+    });
 
 }
 
+
+function studySparkline(stock) {
+    const prices = window.StudyChart?.buildSampleBars?.(stock.symbol, stock.price, stock.change).map(bar => bar.close);
+    if (!prices) return "";
+    const low = Math.min(...prices), range = Math.max(...prices) - low || 1;
+    const points = prices.map((price,i) => `${(i*104/(prices.length-1)).toFixed(1)},${(32-(price-low)/range*28).toFixed(1)}`);
+    return `<svg class="spark" viewBox="0 0 104 36" aria-hidden="true"><path d="M0 36 L${points.join(" ")} L104 36 Z" fill="currentColor" opacity=".1"/>
+        <polyline points="${points.join(" ")}" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+}
 
 function renderWatchlist() {
 
@@ -1255,67 +1291,56 @@ function renderWatchlist() {
 
     if (!box) return;
 
+    for (const id of ["watchlistSort","watchlistMarkets","practiceView","marketView","watchRefresh"]) {
+        $(id).disabled = portfolioRecovery;
+    }
+    if (portfolioRecovery) {
+        box.innerHTML = '<p class="feed-note">Saved watchlist unavailable. <button type="button" class="text-button" onclick="showPage(&quot;portfolio&quot;)">Open Portfolio to back up your data</button></p>';
+        $("watchStatus").textContent = "The saved portfolio could not be read.";
+        return;
+    }
     const focusedControl = document.activeElement;
     const focusedRow = box.contains(focusedControl) ? focusedControl.closest(".watchlist-item") : null;
     const previousIndex = focusedRow ? [...box.querySelectorAll(".watchlist-item")].indexOf(focusedRow) : -1;
     const focusedSymbol = focusedRow?.dataset.symbol;
     const focusSelector = focusedControl?.classList.contains("watchlist-remove") ? ".watchlist-remove" : ".watchlist-detail";
 
+    const market = MarketDesk.watchlist();
     const sort = $("watchlistSort")?.value || "saved";
-    const entries = account.watchlist
-        .map((symbol, index) => ({symbol, index, stock: stocks[symbol]}))
-        .filter(entry => entry.stock);
-    if (sort === "symbol") entries.sort((a, b) => a.stock.symbol.localeCompare(b.stock.symbol));
-    if (sort === "price-desc") entries.sort((a, b) => b.stock.price - a.stock.price || a.index - b.index);
-    if (sort === "change-desc") entries.sort((a, b) => b.stock.change - a.stock.change || a.index - b.index);
+    const entries = account.watchlist.filter(symbol=>Object.hasOwn(stocks,symbol)).map(symbol => ({
+        symbol, stock:stocks[symbol],
+        quote:market ? market.view.all.find(q=>q.symbol === symbol) : stocks[symbol]
+    }));
+    if (sort === "symbol") entries.sort((a,b) => a.symbol.localeCompare(b.symbol));
+    else if (sort === "price-desc" || sort === "change-desc") {
+        const key = sort === "price-desc" ? "price" : "change";
+        const bucket = item => !item.quote ? 2 : market?.view.excluded.includes(item.quote) ? 1 : 0;
+        entries.sort((a,b) => bucket(a) - bucket(b) || (b.quote?.[key] ?? 0) - (a.quote?.[key] ?? 0));
+    }
+    box.classList.toggle("market-mode",!!market);
+    $("watchChartLabel").textContent = market ? "As of · Eastern" : "Study chart";
+    const status = $("watchStatus");
+    if (!market) status.textContent = "Fixed sample prices and changes. Charts show 30 fictional sessions.";
+    else if (market.loading) status.textContent = "Loading provider quotes…";
+    else if (market.error) status.textContent = market.error;
+    else if (!entries.length) status.textContent = "Choose stocks in Markets to compare provider quotes.";
+    else MarketDesk.renderOnce(status,MarketDesk.coverage(market.view) + ". Changes from the previous close.");
 
-    box.innerHTML = entries.length ?
-        entries
-            .map(({symbol, stock}) => {
-
-                return `
-                    <div class="stock-item watchlist-item" data-symbol="${symbol}">
-                        <a class="watchlist-detail" href="#markets" onclick="event.preventDefault();openStock('${symbol}')" aria-label="View ${symbol} details">
-
-                        <div class="stock-item-top">
-                            <strong>
-                                ${stock.symbol}
-                            </strong>
-
-                            <strong>
-                                ${money(stock.price)}
-                            </strong>
-                        </div>
-
-                        <div class="stock-item-bottom">
-
-                            <span>
-                                ${escapeHTML(stock.name)}
-                            </span>
-
-                            <span class="${
-                                stock.change >= 0
-                                    ? "positive"
-                                    : "negative"
-                            }">
-
-                                ${
-                                    stock.change >= 0
-                                        ? "+"
-                                        : ""
-                                }${stock.change}%
-
-                            </span>
-
-                        </div>
-
-                        </a>
-                        <button type="button" class="watchlist-remove" onclick="toggleWatchlist('${symbol}')" aria-label="Remove ${symbol} from watchlist">Remove</button>
-                    </div>
-                `;
-
-            })
-            .join("") : '<p class="small">Your watchlist is empty. Open Markets and select a company to add it.</p>';
+    box.innerHTML = entries.length ? entries.map(({stock, symbol, quote}) => {
+        const value = quote ? money(quote.price) : "—";
+        const change = quote ? MarketDesk.signed(quote.change,true) : "—";
+        const quoteNote = market && quote ? `${MarketDesk.stamp(quote.marketTime)} · ${MarketDesk.quoteLabels[quote.status]} · ${MarketDesk.delay(quote)}` :
+            market?.loading ? "Loading…" : "No quote";
+        return `<div class="watchlist-item" data-symbol="${symbol}">
+            <a class="watchlist-detail" href="#markets" onclick="event.preventDefault();openStock('${symbol}')">
+                <span class="company-line">${companyMark(symbol)}<span><strong>${symbol}</strong><small>${escapeHTML(stock.name)}</small></span></span>
+                ${market ? `<small class="quote-note">${quoteNote}</small>` : studySparkline(stock)}
+                <span class="watch-price">${value}</span>
+                <span class="change-badge ${MarketDesk.tone(quote?.change)}">${change}</span>
+            </a>
+            <button type="button" class="watchlist-remove" title="Remove ${symbol}" onclick="toggleWatchlist('${symbol}')" aria-label="Remove ${symbol} from watchlist">${icon("star")}</button>
+        </div>`;
+    }).join("") : '<p class="empty-state">No saved companies. Use Add symbol to choose one in Markets.</p>';
 
     if (focusedSymbol && document.activeElement === document.body) {
         const rows = [...box.querySelectorAll(".watchlist-item")];
@@ -1330,133 +1355,187 @@ function renderWatchlist() {
    MARKET LIST
 ========================================================= */
 
-function renderStocks() {
-
-    const list =
-        $("stockList");
-
-    if (!list) return;
-
-
-    const query =
-        (
-            $("marketSearch")?.value ||
-            ""
-        )
-        .trim()
-        .toUpperCase();
-
-
-    const results =
-        Object.values(stocks)
-            .filter(stock =>
-
-                stock.symbol.includes(query) ||
-                stock.name
-                    .toUpperCase()
-                    .includes(query)
-
-            );
-
-
-    list.innerHTML = results.length ?
-        results.map(stock => {
-
-            const watched =
-                account.watchlist
-                    .includes(stock.symbol);
-
-            return `
-                <div
-                    class="stock-item"
-                    onclick="openStock('${stock.symbol}')"
-                >
-
-                    <div class="stock-item-top">
-
-                        <strong>
-                            ${stock.symbol}
-                        </strong>
-
-                        <span>
-                            ${money(stock.price)}
-                        </span>
-
-                    </div>
-
-                    <div class="stock-item-bottom">
-
-                        <span>
-                            ${escapeHTML(stock.name)}
-                        </span>
-
-                        <span class="${
-                            stock.change >= 0
-                                ? "positive"
-                                : "negative"
-                        }">
-
-                            ${
-                                stock.change >= 0
-                                    ? "+"
-                                    : ""
-                            }${stock.change}%
-
-                        </span>
-
-                    </div>
-
-                </div>
-            `;
-
-        })
-        .join("") : '<p class="small">No matching symbols. Try another company or ticker.</p>';
-    renderStockDetail();
-
+function updateStockPaging() {
+    const list = $("stockList");
+    const max = list.scrollWidth - list.clientWidth;
+    $("browseCompanies").hidden = !(max > 2);
+    $("earlierCompanies").setAttribute("aria-disabled", String(list.scrollLeft <= 1));
+    $("laterCompanies").setAttribute("aria-disabled", String(list.scrollLeft >= max-1));
 }
 
+function bindStockPicker() {
+    const list = $("stockList");
+    for (const [id,step] of [["earlierCompanies",-1],["laterCompanies",1]]) {
+        $(id).addEventListener("click",event=>{
+            if (event.currentTarget.getAttribute("aria-disabled") === "true") return;
+            const [first,second] = list.querySelectorAll("[data-stock]");
+            if (second) list.scrollBy({left:step*(second.offsetLeft-first.offsetLeft)});
+        });
+    }
+    list.addEventListener("scroll",updateStockPaging,{passive:true});
+    if (window.ResizeObserver) new ResizeObserver(updateStockPaging).observe(list);
+    else window.addEventListener("resize",updateStockPaging);
+    list.addEventListener("keydown",event=>{
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !event.target.dataset.stock) return;
+        const buttons = [...list.querySelectorAll("[data-stock]")];
+        const i = buttons.indexOf(event.target);
+        const next = {ArrowLeft:i-1, ArrowUp:i-1, ArrowRight:i+1, ArrowDown:i+1, Home:0, End:buttons.length-1};
+        if (!Object.hasOwn(next,event.key) && event.key !== "Escape") return;
+        event.preventDefault();
+        const target = event.key === "Escape" || (i === 0 && event.key === "ArrowUp") ?
+            $("marketSearch") : buttons[Math.min(buttons.length-1,Math.max(0,next[event.key]))];
+        target.focus({preventScroll:true});
+        target.scrollIntoView({inline:"nearest",block:"nearest"});
+    });
+}
+
+function renderStocks() {
+    const list = $("stockList");
+    if (!list) return;
+    const query = ($("marketSearch")?.value || "").trim().toUpperCase();
+    const results = Object.values(stocks).filter(stock => stock.symbol.includes(query) ||
+        stock.name.toUpperCase().includes(query));
+
+    $("symbolCount").textContent = results.length + " of " + Object.keys(stocks).length;
+    list.innerHTML = results.length ? results.map(stock => `
+        <button type="button" class="stock-item" data-stock="${stock.symbol}" aria-pressed="${stock.symbol === currentSymbol}" onclick="openStock('${stock.symbol}')">
+            <span class="company-line">${companyMark(stock.symbol)}<span><strong>${stock.symbol}</strong><small>${escapeHTML(stock.name)}</small></span></span>
+            <span>${money(stock.price)}<small class="${MarketDesk.tone(stock.change)}">${MarketDesk.signed(stock.change,true)}</small></span>
+        </button>`).join("") : '<p class="empty-state">No matches. Try another company or ticker.</p>';
+    const selected = list.querySelector('[aria-pressed="true"]');
+    if (query) list.scrollLeft = 0;
+    else if (selected && list.scrollWidth > list.clientWidth) {
+        list.scrollLeft = selected.offsetLeft - list.offsetLeft - (list.clientWidth-selected.offsetWidth)/2;
+    }
+    updateStockPaging();
+    renderStockDetail();
+}
+
+function selectCompany(symbol) {
+    currentSymbol = symbol;
+    // Follow company navigation until the learner starts editing an order.
+    if (!$("paperOrderForm").dataset.edited && !paperOrderPending) {
+        $("orderSymbol").value = symbol;
+        $("orderStatus").textContent = "";
+        updateOrderStudyChart();
+    }
+    const query = $("marketSearch").value.trim().toLowerCase();
+    if (!`${symbol} ${stocks[symbol].name}`.toLowerCase().includes(query)) $("marketSearch").value = "";
+}
 
 function openStock(symbol) {
-
-    if (!stocks[symbol]) return;
-
-    currentSymbol =
-        symbol;
-
-    renderStockDetail();
-
+    if (!Object.hasOwn(stocks,symbol)) return;
+    selectCompany(symbol);
     showPage("markets");
-
+    $("stockDetail").focus({preventScroll:true});
+    if (window.matchMedia?.("(max-width: 760px)").matches) $("stockDetail").scrollIntoView({block:"start"});
 }
 
 function prepareStockOrder(symbol, side) {
+    if (!Object.hasOwn(stocks,symbol) || !["BUY","SELL"].includes(side) ||
+        portfolioRecovery || paperOrderPending || activePaperReview || activePaperSwitch) return;
     const position = account.positions[symbol];
-    if (!stocks[symbol] || !["BUY", "SELL"].includes(side)) return;
     if (side === "SELL" && !position) return;
+    const edited = $("paperOrderForm").dataset.edited;
+    const existing = $("orderSymbol").value;
+    const same = existing === symbol && $("orderSide").value === side;
+    if (edited && !same) {
+        const dialog = $("paperSwitch");
+        const amount = $("orderShares").value;
+        const quantity = amount ? amount + " " : "";
+        const detail = `You have an unfinished ${$("orderSide").value.toLowerCase()} order for ${quantity}${existing}. Start a new ${symbol} ${side.toLowerCase()} draft instead?`;
+        if (typeof dialog.showModal === "function") {
+            $("paperSwitchDetail").textContent = detail;
+            dialog.returnValue = "";
+            dialog.showModal();
+            activePaperSwitch = {symbol,side,price:stocks[symbol].price,actor:profile?.email || null,snapshot:savedSnapshot};
+            return;
+        }
+        if (!window.confirm(detail)) return;
+    }
+    openOrderDraft(symbol,side,edited && same);
+}
+
+function resolvePaperSwitch() {
+    const request = activePaperSwitch;
+    activePaperSwitch = null;
+    if (!request || $("paperSwitch").returnValue !== "replace" || !isCurrentPaperReview(request)) return;
+    openOrderDraft(request.symbol,request.side,false);
+}
+
+function openOrderDraft(symbol,side,resume) {
     showPage("portfolio");
-    $("orderSymbol").value = symbol;
+    if (!resume) {
+        $("orderSymbol").value = symbol;
+        $("orderSide").value = side;
+        $("orderShares").value = side === "SELL" ? String(Math.min(1, account.positions[symbol].shares)) : "1";
+    }
     updateOrderStudyChart();
-    $("orderSide").value = side;
-    $("orderShares").value = side === "SELL" ? String(Math.min(1, position.shares)) : "1";
     const form = $("paperOrderForm");
-    form?.scrollIntoView?.({behavior:"smooth", block:"center"});
+    form.dataset.edited = "true";
+    form.scrollIntoView?.({block:"center"});
     $("orderShares").focus();
-    $("orderStatus").textContent = `${symbol} ${side.toLowerCase()} order prepared at the fixed sample price. Review the order to see the preview before confirming.`;
+    $("orderStatus").textContent = `${symbol} ${side.toLowerCase()} order ${resume ? "resumed" : "prepared"} at the fixed sample price. Review the order to see the preview before confirming.`;
+}
+
+function displayOrderAmount(amount) {
+    return amount > 0 && amount < .005 ? "under $0.01" : money(amount);
+}
+
+function updateDraftMath() {
+    const summary = $("draftMath");
+    const symbol = $("orderSymbol").value, side = $("orderSide").value;
+    if (!summary) return;
+    summary.hidden = portfolioRecovery || !Object.hasOwn(stocks,symbol) || !window.PaperEngine;
+    if (summary.hidden) {
+        summary.replaceChildren();
+        return;
+    }
+    const price = stocks[symbol].price;
+    const shares = Number($("orderShares").value);
+    try {
+        const {total,cash,remaining} = window.PaperEngine.preview(account,symbol,side,shares,price);
+        const quantity = shares.toLocaleString("en-US",{maximumFractionDigits:6});
+        const after = remaining.toLocaleString("en-US",{maximumFractionDigits:6});
+        delete summary.dataset.warning;
+        MarketDesk.renderOnce(summary,`<span>${quantity} ${symbol} × ${money(price)} · ${side === "BUY" ? "Cost" : "Proceeds"} <strong>${displayOrderAmount(total)}</strong></span>
+            <span>After · ${money(cash)} virtual cash · ${after} ${symbol} ${remaining === 1 ? "share" : "shares"}</span>`);
+    } catch (error) {
+        const available = side === "BUY" ? money(account.cash) + " in virtual cash" :
+            (account.positions[symbol]?.shares || 0) + " " + symbol + " shares";
+        summary.dataset.warning = "true";
+        summary.textContent = ($("orderShares").value === "" ? "Enter a share quantity." : error.message) + " Available · " + available + ".";
+    }
 }
 
 function updateOrderStudyChart() {
     window.StudyChart?.setStock("orderStudyChart", stocks[$("orderSymbol")?.value]);
+    updateDraftMath();
 }
 
 function renderStockDetail() {
     const stock=stocks[currentSymbol], box=$("stockDetail");
     if(!stock||!box)return;
     window.StudyChart?.setStock("marketStudyChart", stock);
+    MarketDesk.showReference(currentSymbol);
     const active = document.activeElement;
     const action = box.dataset.symbol === currentSymbol && box.contains(active) ? active.dataset.stockAction : null;
     box.dataset.symbol = currentSymbol;
-    const watched=account.watchlist.includes(currentSymbol),position=account.positions[currentSymbol];
-    box.innerHTML=`<h3>${escapeHTML(stock.name)} (${escapeHTML(stock.symbol)})</h3><p>Fixed educational sample price: <strong>${money(stock.price)}</strong> · ${stock.change>=0?"+":""}${stock.change}% · ${escapeHTML(stock.exchange)}</p><p>${position?`Your paper position: ${position.shares} shares · average cost ${money(position.averagePrice)}.`:"You do not hold this stock in your paper portfolio."}</p><div class="stock-detail-actions"><button type="button" data-stock-action="watchlist" onclick="toggleWatchlist('${stock.symbol}')">${watched?"Remove from watchlist":"Add to watchlist"}</button><button type="button" data-stock-action="buy" class="primary" onclick="prepareStockOrder('${stock.symbol}','BUY')">Set up paper buy</button>${position?`<button type="button" data-stock-action="sell" class="secondary" onclick="prepareStockOrder('${stock.symbol}','SELL')">Set up paper sell</button>`:""}<button type="button" data-stock-action="journal" class="secondary" onclick="startStockJournalEntry('${stock.symbol}')">Study in journal</button></div><p class="small">Sample price is used only for paper trading. Embedded chart data comes from a separate provider.</p>`;
+    const watched=!portfolioRecovery && account.watchlist.includes(currentSymbol),position=account.positions[currentSymbol];
+    $("chartSymbol").textContent = stock.exchange + ":" + stock.symbol;
+    $("focusedTutor").textContent = "Study the " + stock.symbol + " chart";
+    box.innerHTML = `<div class="card-title">
+        <div class="company-line">${companyMark(stock.symbol)}<div><h2>${escapeHTML(stock.name)}</h2><small>${stock.exchange} · ${stock.symbol}</small></div></div>
+        <button type="button" class="secondary watch-toggle" ${portfolioRecovery ? "disabled" : ""} aria-pressed="${watched}" data-stock-action="watchlist" onclick="toggleWatchlist('${stock.symbol}')">${icon("star")}${watched ? "Remove from watchlist" : "Add to watchlist"}</button>
+        </div>
+        <div class="sample-line"><strong>${money(stock.price)}</strong><b class="${MarketDesk.tone(stock.change)}">${MarketDesk.signed(stock.change,true)}</b><span class="tag">Fixed sample</span></div>
+        <p class="small">${portfolioRecovery ? "Portfolio data unavailable. Back up your original data in Portfolio." : position ? `Paper position · ${position.shares} shares at ${money(position.averagePrice)} average cost` : "No paper position in " + stock.symbol + "."}</p>
+        <div class="stock-detail-actions">
+            <button type="button" data-stock-action="buy" ${portfolioRecovery ? "disabled" : ""} class="primary" onclick="prepareStockOrder('${stock.symbol}','BUY')">Set up paper buy</button>
+            ${position ? `<button type="button" data-stock-action="sell" class="secondary" onclick="prepareStockOrder('${stock.symbol}','SELL')">Set up paper sell</button>` : ""}
+            <button type="button" data-stock-action="journal" class="secondary" onclick="startStockJournalEntry('${stock.symbol}')">Study in journal</button>
+            <button type="button" data-stock-action="news" class="text-button" onclick="openCompanyNews('${stock.symbol}')">${stock.symbol} news ${icon("arrow")}</button>
+        </div>`;
     if (action && document.activeElement === document.body) {
         const buttons = [...box.querySelectorAll("[data-stock-action]")];
         (buttons.find(button => button.dataset.stockAction === action) || buttons[0])?.focus({ preventScroll: true });
@@ -1469,173 +1548,105 @@ function renderStockDetail() {
 ========================================================= */
 
 function loadTradingView(force = false) {
-
-    const container =
-        $("advancedChart");
-
-    if (!container) return;
-
-
-    const chartKey =
-        `${currentSymbol}:${document.body.classList.contains("light") ? "light" : "dark"}`;
-
-    if (
-        !force &&
-        widgetsReady.chart === chartKey &&
-        container.querySelector("iframe")
-    ) {
-        return;
-    }
-
-
-    window.clearTimeout(chartLoadTimer);
-    container.innerHTML = '<div class="widget-loading" role="status">Loading the external chart…</div>';
-    widgetsReady.chart = "";
-
-
-    if (
-        typeof TradingView ===
-        "undefined"
-    ) {
-
-        container.innerHTML =
-            '<div class="widget-fallback" role="status"><strong>Chart unavailable.</strong><span>Check your connection or content blocker, then select the stock again. Sample trading remains available.</span></div>';
-
-        return;
-
-    }
-
-
-    if ($("chartSymbol")) {
-
-        $("chartSymbol")
-            .textContent =
-            `${stocks[currentSymbol]?.exchange || "NASDAQ"}:${currentSymbol}`;
-
-    }
-
-
-    try { new TradingView.widget({
-
-        autosize: true,
-
-        symbol:
-            `${stocks[currentSymbol]?.exchange || "NASDAQ"}:${currentSymbol}`,
-
-        interval: "D",
-
-        timezone: "exchange",
-
-        theme:
-            document.body.classList
-                .contains("light")
-                ? "light"
-                : "dark",
-
-        style: "1",
-
-        locale: "en",
-
-        enable_publishing: false,
-
-        allow_symbol_change: false,
-
-        hide_side_toolbar: false,
-
-        withdateranges: true,
-
-        details: true,
-
-        hotlist: true,
-
-        calendar: true,
-
-        studies: [
-            "Volume@tv-basicstudies",
-            "RSI@tv-basicstudies",
-            "MACD@tv-basicstudies"
-        ],
-
-        container_id:
-            "advancedChart"
-
-    }); } catch (error) {
-        widgetsReady.chart="";
-        container.innerHTML='<div class="widget-fallback" role="status"><strong>Chart could not start.</strong><span>Retry by selecting the company again. Sample paper trading remains available.</span></div>';
-        return;
-    }
-
-
-    widgetsReady.chart = chartKey;
-    chartLoadTimer=window.setTimeout(()=>{
-        if(widgetsReady.chart!==chartKey||container.querySelector("iframe"))return;
-        widgetsReady.chart="";
-        container.innerHTML='<div class="widget-fallback" role="status"><strong>Chart is taking too long to load.</strong><span>TradingView is external. Retry by selecting this company again; paper trading remains available.</span></div>';
-    },20000);
-
-}
-
-
-/* =========================================================
-   TRADINGVIEW WIDGETS
-========================================================= */
-
-function makeTVWidget(
-    containerId,
-    config
-) {
-
-    const container =
-        $(containerId);
-
-    if (!container) return;
-
-
-    container.innerHTML = '<div class="widget-loading" role="status">Loading external market information…</div>';
-
-
-    const script =
-        document.createElement("script");
-
-    script.src =
-        "https://s3.tradingview.com/external-embedding/embed-widget-" +
-        config.widget +
-        ".js";
-
-    script.async = true;
-
-    script.innerHTML =
-        JSON.stringify({
-
-            ...config,
-
-            width: "100%",
-
-            height: "100%",
-
-            locale: "en",
-
-            colorTheme:
-                document.body.classList
-                    .contains("light")
-                    ? "light"
-                    : "dark",
-
-            isTransparent: true
-
-        });
-
-
-    script.addEventListener("error", () => {
-        const retry=containerId==="newsWidget"?"loadNewsWidget(true)":containerId==="moversWidget"||containerId==="calendarWidget"||containerId==="stockHeatmap"?"loadTrendingWidgets(true)":"loadTradingViewWidgets(true)";
-        container.innerHTML = `<div class="widget-fallback" role="status"><strong>TradingView could not load this widget.</strong><span>Check your connection or content blocker.</span><button type="button" class="secondary" onclick="${retry}">Retry</button><a href="https://www.tradingview.com/markets/" target="_blank" rel="noopener noreferrer">Open TradingView markets ↗</a></div>`;
+    const symbol = stocks[currentSymbol].exchange + ":" + currentSymbol;
+    $("chartSymbol").textContent = symbol;
+    $("chartProvider").href = "https://www.tradingview.com/chart/?symbol=" + encodeURIComponent(symbol);
+    if (!force && widgetsReady.chart === symbol) return;
+    widgetsReady.chart = symbol;
+    const compact = $("advancedChart").clientWidth < 620;
+    makeTVWidget("advancedChart", {
+        widget:"advanced-chart", symbol, interval:"D", timezone:"exchange", style:"1",
+        allow_symbol_change:false, withdateranges:true, details:!compact, hide_side_toolbar:compact,
+        hotlist:!compact, calendar:!compact, studies:compact ? [] : ["RSI@tv-basicstudies","MACD@tv-basicstudies"]
     });
-
-
-    container.appendChild(script);
-
 }
 
+// Load third-party embeds only on their own page. A replacement invalidates
+// older callbacks and removes their timers as well as the previous iframe.
+const widgetRequests = new Map();
+function makeTVWidget(containerId, config, immediate = false) {
+    const container = $(containerId);
+    if (!container) return;
+    widgetRequests.get(containerId)?.();
+    if (!immediate && typeof IntersectionObserver === "function") {
+        // Do not start a page of third-party embeds when only the first card is visible.
+        container.classList.remove("failed");
+        container.innerHTML = '<div class="widget-loading">TradingView · loads when in view</div>';
+        const watcher = new IntersectionObserver(entries => {
+            if (!entries.some(entry=>entry.isIntersecting) || widgetRequests.get(containerId) !== cancel) return;
+            makeTVWidget(containerId,config,true);
+        }, {rootMargin:"320px 0px"});
+        const cancel = () => {
+            watcher.disconnect();
+            widgetRequests.delete(containerId);
+        };
+        widgetRequests.set(containerId,cancel);
+        watcher.observe(container);
+        return;
+    }
+    const retrying = container.contains(document.activeElement);
+    const frameHost = document.createElement("div");
+    frameHost.className = "tradingview-widget-container";
+    frameHost.innerHTML = '<div class="tradingview-widget-container__widget"></div>';
+    const status = document.createElement("div");
+    status.className = "widget-loading";
+    status.setAttribute("role","status");
+    status.tabIndex = -1;
+    status.textContent = "Loading TradingView…";
+    const script = document.createElement("script");
+    script.src = "https://s3.tradingview.com/external-embedding/embed-widget-" + config.widget + ".js";
+    script.async = true;
+    const theme = document.body.classList.contains("light") ? "light" : "dark";
+    // Let the embed paint its own background. Transparent cross-origin frames
+    // can otherwise get a white canvas behind light text in dark mode.
+    script.textContent = JSON.stringify({...config,width:"100%",height:"100%",locale:"en",colorTheme:theme,theme,isTransparent:false});
+    let timeout = window.setTimeout(fallback,15000);
+    const observer = new MutationObserver(() => {
+        const frame = frameHost.querySelector("iframe");
+        if (!frame || !container.contains(frameHost)) return;
+        frame.title = "TradingView " + (config.symbol || config.tabs?.[0]?.title || config.widget.replaceAll("-"," "));
+        observer.disconnect();
+        window.clearTimeout(timeout);
+        timeout = window.setTimeout(fallback,25000);
+        frame.addEventListener("load",complete,{once:true});
+        frame.addEventListener("error",fallback,{once:true});
+    });
+    function dispose() {
+        observer.disconnect?.();
+        window.clearTimeout(timeout);
+        widgetRequests.delete(containerId);
+    }
+    function complete() {
+        if (!container.contains(frameHost)) return;
+        dispose();
+        if (document.activeElement === status) frameHost.querySelector("iframe")?.focus({preventScroll:true});
+        status.remove();
+    }
+    function fallback() {
+        if (!container.contains(frameHost)) return;
+        dispose();
+        const url = config.symbol ? "https://www.tradingview.com/chart/?symbol=" + encodeURIComponent(config.symbol) :
+            config.widget === "events" ? "https://www.tradingview.com/economic-calendar/" :
+            config.widget === "timeline" ? "https://www.tradingview.com/news/" : "https://www.tradingview.com/markets/";
+        const keepFocus = container.contains(document.activeElement);
+        container.classList.add("failed");
+        container.innerHTML = `<div class="widget-fallback" role="status">
+            <strong>TradingView ${config.symbol ? escapeHTML(config.symbol) + " " : ""}unavailable</strong>
+            <p>Check your connection or open the provider directly.</p>
+            <button type="button" class="secondary">Retry</button>
+            <a href="${url}" target="_blank" rel="noopener noreferrer">Open TradingView ${icon("external")}</a></div>`;
+        const retry = container.querySelector("button");
+        retry.addEventListener("click",()=>makeTVWidget(containerId,config,true));
+        if (keepFocus) retry.focus({preventScroll:true});
+    }
+    widgetRequests.set(containerId,dispose);
+    container.classList.remove("failed");
+    container.replaceChildren(frameHost,status);
+    if (retrying) status.focus({preventScroll:true});
+    observer.observe(frameHost,{childList:true,subtree:true});
+    script.addEventListener("error",fallback,{once:true});
+    frameHost.appendChild(script);
+}
 
 function loadTradingViewWidgets(force = false) {
 
@@ -1676,32 +1687,19 @@ function loadTradingViewWidgets(force = false) {
     );
 
 
-    makeTVWidget(
-        "marketSummary",
-        {
-            widget: "market-overview",
-            tabs: [
-                {
-                    title: "US indices",
-                    symbols: [
-                        {
-                            s: "FOREXCOM:SPXUSD",
-                            d: "S&P 500"
-                        },
-                        {
-                            s: "NASDAQ:NDX",
-                            d: "Nasdaq 100"
-                        },
-                        {
-                            s: "DJ:DJI",
-                            d: "Dow Jones"
-                        }
-                    ]
-                }
+    // The cash NDX and DJ:DJI feeds can be unavailable to embedded widgets.
+    // Label these as fund shares and keep the original index levels one link away.
+    makeTVWidget("marketSummary", {
+        widget: "market-overview",
+        tabs: [{
+            title: "US index funds",
+            symbols: [
+                {s:"AMEX:SPY", d:"S&P 500 fund"},
+                {s:"NASDAQ:QQQ", d:"Nasdaq-100 fund"},
+                {s:"AMEX:DIA", d:"Dow Jones fund"}
             ]
-        }
-    );
-
+        }]
+    });
 
     makeTVWidget(
         "globalStockHeatmap",
@@ -1712,8 +1710,7 @@ function loadTradingViewWidgets(force = false) {
             blockSize: "market_cap_basic",
             blockColor: "change",
             exchanges: [],
-            hasTopBar: true,
-            isTransparent: true
+            hasTopBar: true
         }
     );
 
@@ -1723,18 +1720,18 @@ function loadTradingViewWidgets(force = false) {
 function loadTrendingWidgets(force = false) {
 
     const shouldReloadWidgets =
-        !widgetsReady.trending ||
-        force ||
-        Date.now() - trendingWidgetsLoadedAt >= 60000;
+        !widgetsReady.trending || force;
 
     if (shouldReloadWidgets) {
         widgetsReady.trending = true;
-        trendingWidgetsLoadedAt = Date.now();
+        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        $("calendarZone").textContent = zone ? "(" + zone.replaceAll("_"," ") + ")" : "";
 
         makeTVWidget(
             "moversWidget",
             {
-                widget: "market-quotes"
+                widget: "market-quotes",
+                symbolsGroups: [{name:"Tracked companies",symbols:Object.values(stocks).map(stock=>({name:stock.exchange+":"+stock.symbol,displayName:stock.name}))}]
             }
         );
 
@@ -1757,8 +1754,7 @@ function loadTrendingWidgets(force = false) {
                 blockSize: "market_cap_basic",
                 blockColor: "change",
                 exchanges: [],
-                hasTopBar: true,
-                isTransparent: true
+                hasTopBar: true
             }
         );
     }
@@ -1769,7 +1765,7 @@ function loadTrendingWidgets(force = false) {
                 document.visibilityState === "visible" &&
                 document.querySelector("#trending-page.active")
             ) {
-                loadTrendingWidgets(true);
+                MarketDesk.refreshTrending(true);
             }
         }, 60000);
     }
@@ -1808,7 +1804,7 @@ function loadNewsWidget(force = false) {
         now.getDate() + 1
     );
     newsRefreshTimer = window.setTimeout(
-        () => loadNewsWidget(true),
+        () => { if (document.querySelector("#news-page.active") && document.visibilityState === "visible") loadNewsWidget(true); },
         nextRefresh.getTime() - now.getTime()
     );
 
@@ -1851,7 +1847,11 @@ function showDialog(id) {
     modal.classList.add("open");
     modal.style.display = "flex";
     syncDialogState();
-    if (!alreadyOpen) modal.querySelector("input:not([hidden]),button")?.focus();
+    if (!alreadyOpen) {
+        const panel = modal.querySelector(".modal-box");
+        if (panel) panel.scrollTop = 0;
+        modal.querySelector(".close,button,input:not([hidden])")?.focus({preventScroll:true});
+    }
 }
 
 function hideDialog(id) {
@@ -1865,7 +1865,9 @@ function hideDialog(id) {
     if (index !== -1) dialogStack.splice(index, 1);
     syncDialogState();
     const otherDialog = getTopDialog();
-    const opener = dialogOpeners.get(id);
+    // A newly completed lesson replaces its launcher when the grid re-renders.
+    const original = dialogOpeners.get(id);
+    const opener = original?.isConnected === false && original.id ? $(original.id) : original;
     dialogOpeners.delete(id);
     // Closing an underlying presentation must not steal focus from a newer one.
     if (!wasTop) return;
@@ -1875,244 +1877,39 @@ function hideDialog(id) {
     else $("main-content")?.focus({ preventScroll: true });
 }
 
-/* Show current provider data separately from the simulator's fixed sample prices. */
-let dailyBriefRequest = 0;
-async function openDailyBriefing() {
-    const modal = $("dailyBriefModal");
-    if (!modal) return;
-    const request = ++dailyBriefRequest;
-    showDialog("dailyBriefModal");
-    $("dailyBriefDate").textContent = new Date().toLocaleDateString(undefined, {
-        weekday: "long", year: "numeric", month: "long", day: "numeric"
-    });
-    $("dailyBriefStatus").textContent = "Loading available headlines and quotes…";
-    $("dailyBriefSummary").textContent = "";
-    $("dailyBriefSources").textContent = "Waiting for current providers…";
-    $("dailyBriefMovers").replaceChildren();
-    $("dailyBriefNews").replaceChildren();
-    const refreshButton = $("dailyBriefRefresh");
-    refreshButton?.setAttribute("aria-disabled", "true");
-    const sections = { Quotes: null, Headlines: null };
-    const isCurrent = () => request === dailyBriefRequest && modal.classList.contains("open");
-
-    async function loadSection(label, records, fetchSection, render) {
-        let data = null;
-        try {
-            const response = await fetchSection();
-            if (!response.ok) throw new Error("Market data unavailable");
-            const snapshot = await response.json();
-            if (Array.isArray(snapshot?.[records])) data = snapshot;
-        } catch {
-            // Each section can recover independently if its provider fails.
-        }
-        if (!isCurrent()) return;
-        sections[label] = render(data);
-        const sources = Object.values(sections).map(section => section?.source).filter(Boolean);
-        const pending = Object.values(sections).some(section => section === null);
-        $("dailyBriefStatus").textContent = Object.entries(sections).map(([name, section]) =>
-            `${name}: ${section?.message ?? "loading…"}`
-        ).join(" ");
-        $("dailyBriefSources").textContent = sources.length
-            ? "Sources: " + [...new Set(sources)].join(" · ") + ". Quotes may be delayed."
-            : pending ? "Waiting for current providers…" : "No usable provider data was returned.";
-        if (!pending) refreshButton?.setAttribute("aria-disabled", "false");
-    }
-    await Promise.all([
-        loadSection("Quotes", "quotes", () =>
-            fetch("/api/trending-stocks", { cache: "no-store", signal: AbortSignal.timeout(15000) }), renderBriefQuotes),
-        loadSection("Headlines", "articles", () =>
-            fetch("/api/search?q=stock%20market", { cache: "no-store", signal: AbortSignal.timeout(12000) }), renderBriefHeadlines)
-    ]);
-}
-
-function refreshDailyBriefing() {
-    if ($("dailyBriefRefresh")?.getAttribute("aria-disabled") !== "true") return openDailyBriefing();
-}
-
-function appendBriefCard(container, parts) {
-    const card = document.createElement("article");
-    card.className = "daily-brief-item";
-    for (const part of parts) if (part) card.append(part);
-    container.append(card);
-}
-
-function briefDisplayTime(value, fallback) {
-    return typeof value === "string" && Number.isFinite(Date.parse(value))
-        ? new Date(value).toLocaleString()
-        : fallback;
-}
-
-function renderBriefQuotes(snapshot) {
-    if (!snapshot) {
-        $("dailyBriefSummary").textContent = "The market snapshot is unavailable right now.";
-        $("dailyBriefMovers").textContent = "Try refreshing the update.";
-        return { message: "unavailable." };
-    }
-    const quotes = snapshot.quotes
-        .filter(quote => quote && typeof quote.symbol === "string" && quote.symbol && Number.isFinite(quote.change))
-        .filter((quote, index, all) => all.findIndex(item => item.symbol === quote.symbol) === index)
-        .sort((first, second) => second.change - first.change);
-    if (!quotes.length) {
-        $("dailyBriefSummary").textContent = "No usable market quotes were returned.";
-        $("dailyBriefMovers").textContent = "Quotes unavailable.";
-        return { message: "unavailable." };
-    }
-    const gainers = quotes.filter(quote => quote.change > 0).length;
-    const losers = quotes.filter(quote => quote.change < 0).length;
-    const unchanged = quotes.length - gainers - losers;
-    $("dailyBriefSummary").textContent = `Change since the previous close among tracked companies. ${gainers} up, ${losers} down, ${unchanged} unchanged.`;
-    const movers = $("dailyBriefMovers");
-    const selected = [...new Set([...quotes.slice(0, 3), ...quotes.slice(-3).reverse()])];
-    const source = typeof snapshot.source === "string" && snapshot.source.trim() ? snapshot.source : "Market data provider";
-    for (const quote of selected) {
-        const formatQuoteMoney = amount => {
-            if (typeof quote.currency !== "string" || !/^[A-Z]{3}$/.test(quote.currency)) return amount.toFixed(2) + " currency units";
-            return new Intl.NumberFormat(undefined, { style: "currency", currency: quote.currency }).format(amount);
-        };
-        const change = document.createElement("span");
-        const dollarChange = quote.priceChange;
-        const percentChange = quote.change;
-        const signed = (value, format) => (value < 0 ? "−" : "+") + format(Math.abs(value));
-        const formatPercent = value => value.toFixed(2) + "%";
-        const observed = signed(percentChange, formatPercent);
-        change.className = "daily-brief-change " + (percentChange >= 0 ? "positive" : "negative");
-        change.textContent = Number.isFinite(dollarChange)
-            ? `${signed(dollarChange, formatQuoteMoney)} (${observed})`
-            : observed;
-        const name = document.createElement("strong");
-        name.textContent = typeof quote.name === "string" && quote.name.trim() ? quote.symbol + " · " + quote.name : quote.symbol;
-        const scenario = document.createElement("small");
-        const estimate = quote.estimate30m;
-        if (estimate && [estimate.move, estimate.low, estimate.high].every(Number.isFinite) &&
-            estimate.low <= estimate.move && estimate.move <= estimate.high) {
-            const formatEstimate = (value, percent) => signed(value, formatQuoteMoney) +
-                (Number.isFinite(percent) ? " (" + signed(percent, formatPercent) + ")" : "");
-            scenario.textContent = "Next 30 min scenario: " + formatEstimate(estimate.move, estimate.movePercent) +
-                " · recent-volatility range (illustration) " + formatEstimate(estimate.low, estimate.lowPercent) +
-                " to " + formatEstimate(estimate.high, estimate.highPercent);
-            if (Number.isInteger(estimate.directionalAgreement) && estimate.directionalAgreement >= 0 && estimate.directionalAgreement <= 3) {
-                scenario.textContent += ` · ${estimate.directionalAgreement}/3 recent time windows agree`;
-            }
-            if (Number.isInteger(estimate.sampleBars) && estimate.sampleBars > 0) scenario.textContent += ` · ${estimate.sampleBars} bars`;
-            scenario.className = "daily-brief-scenario";
-        } else {
-            scenario.textContent = "30-minute scenario unavailable. It requires recent intraday history.";
-            scenario.className = "daily-brief-scenario muted";
-        }
-        const detail = document.createElement("small");
-        detail.textContent = "Provider quote · " + briefDisplayTime(quote.marketTime, "Time unavailable") +
-            (Number.isFinite(quote.previousPrice) && quote.previousPrice > 0 ? " · previous close " + formatQuoteMoney(quote.previousPrice) : "") +
-            " · " + source;
-        appendBriefCard(movers, [change, name, scenario, detail]);
-    }
-    return { message: `${quotes.length} tracked symbol${quotes.length === 1 ? "" : "s"} returned.`, source };
-}
-
-function renderBriefHeadlines(snapshot) {
-    const news = $("dailyBriefNews");
-    if (!snapshot) {
-        news.textContent = "Headlines are unavailable. Try refreshing the update.";
-        return { message: "unavailable." };
-    }
-    const articles = snapshot.articles.filter(article => article && typeof article.title === "string" && article.title.trim()).slice(0, 5);
-    for (const article of articles) {
-        const title = document.createElement("strong");
-        title.textContent = article.title;
-        const detail = document.createElement("small");
-        detail.textContent = [briefDisplayTime(article.publishedAt, "Publication time unavailable"), article.summary]
-            .filter(text => typeof text === "string" && text.trim()).join(" · ");
-        let sourceLink = null;
-        try {
-            const url = new URL(article.link);
-            if (["https:", "http:"].includes(url.protocol) && !url.username && !url.password) {
-                sourceLink = document.createElement("a");
-                sourceLink.href = url.href;
-                sourceLink.target = "_blank";
-                sourceLink.rel = "noopener noreferrer";
-                sourceLink.textContent = "Read source ↗";
-            }
-        } catch {}
-        appendBriefCard(news, [title, detail, sourceLink]);
-    }
-    if (!articles.length) news.textContent = "No headlines were returned.";
-    return {
-        message: `${articles.length} returned.`,
-        source: articles.length ? (typeof snapshot.source === "string" && snapshot.source.trim() ? snapshot.source : "News provider") : ""
-    };
-}
-
-function closeDailyBriefing() {
-    const modal = $("dailyBriefModal");
-    if (!modal) return;
-    ++dailyBriefRequest;
-    hideDialog("dailyBriefModal");
-}
-window.openDailyBriefing = openDailyBriefing;
-window.closeDailyBriefing = closeDailyBriefing;
-
-
-/* =========================================================
-   TRENDING
-========================================================= */
-
-async function refreshTrendingSymbols() {
-
-    const box = $("trendingList");
-    const status = $("trendingSymbolsStatus");
-    if (!box || trendingQuotesInProgress) return;
-
-    trendingQuotesInProgress = true;
-
-    try {
-        const response = await fetch("/api/trending-stocks", {cache:"no-store",signal:AbortSignal.timeout(15000)});
-        if (!response.ok) throw new Error(`Quote request failed: ${response.status}`);
-
-        const snapshot = await response.json();
-        const quotes = Array.isArray(snapshot.quotes) ? snapshot.quotes : [];
-        const rows = quotes
-            .sort((first, second) => second.change - first.change)
-            .map(quote => {
-                const row = document.createElement("div");
-                const symbol = document.createElement("strong");
-                const name = document.createElement("span");
-                const price = document.createElement("span");
-                const change = document.createElement("span");
-
-                symbol.textContent = quote.symbol;
-                name.textContent = quote.name;
-                price.textContent = money(quote.price);
-                change.className = quote.change >= 0 ? "positive" : "negative";
-                change.textContent = `${quote.change >= 0 ? "+" : ""}${Number(quote.change).toFixed(2)}%`;
-                const quoteTime=document.createElement("small");
-                quoteTime.textContent=quote.marketTime?`Quote as of ${new Date(quote.marketTime).toLocaleString()}`:"Quote timestamp unavailable";
-                row.append(symbol,name,price,change,quoteTime);
-                return row;
-            });
-
-        box.replaceChildren(...rows);
-
-        if (status) {
-            const updatedAt = new Date(snapshot.fetchedAt);
-            const expectedSymbols = Number(snapshot.expectedSymbols) || quotes.length;
-            status.textContent = `${snapshot.source || "Market feed"} · ${quotes.length}/${expectedSymbols} symbols updated · ${Number.isNaN(updatedAt.getTime()) ? "just now" : updatedAt.toLocaleTimeString()} · data may be delayed`;
-        }
-    } catch (error) {
-        if (status) status.textContent = "Provider quotes unavailable. Retained quotes, if any, are stale; sample trading prices are separate.";
-    } finally {
-        trendingQuotesInProgress = false;
-    }
-
-}
-
-
 /* =========================================================
    PORTFOLIO
 ========================================================= */
+
+// Do not paint a rounded zero as a gain or a loss in either layout.
+function displayedPnl(value) {
+    return Math.abs(value) < .005 ? 0 : value;
+}
+function paperChange(value, percent = false) {
+    return MarketDesk.signed(displayedPnl(value),percent);
+}
 
 function renderPortfolio() {
 
     const positions = $("positions");
     if (!positions || !window.PaperEngine) return;
+    updateDraftMath();
+    for (const id of ["paperOrderForm","paperOrderShortcut","orderStudyChart","historyTools","portfolioAllocation"]) {
+        $(id).hidden = portfolioRecovery;
+    }
+    $("paperRecovery").hidden = !portfolioRecovery;
+    if (portfolioRecovery) {
+        for (const id of ["portfolioValue","buyingPower","investedValue","holdingsCostBasis","realizedPnl","unrealizedPnl","positionCount"]) {
+            $(id).textContent = "—";
+            if (id.endsWith("Pnl")) $(id).className = "";
+        }
+        $("allocationLegend").innerHTML = "<li>Allocation unavailable</li>";
+        $("portfolioPerformance").textContent = "Balances and trading are unavailable while your portfolio needs recovery.";
+        positions.innerHTML = '<p class="feed-note">Holdings unavailable. The original data has been kept.</p>';
+        updatePortfolioConcentration(null,[]);
+        renderTradeHistory();
+        return;
+    }
 
     const prices = Object.fromEntries(Object.entries(stocks).map(([symbol, stock]) => [symbol, stock.price]));
     let metrics;
@@ -2136,22 +1933,21 @@ function renderPortfolio() {
         positions.innerHTML = `<div class="empty-state"><strong>No holdings yet</strong><p>Choose a company to study, then review a simulated order. Your virtual cash remains available.</p><button type="button" class="secondary" onclick="showPage('markets')">Explore sample stocks</button></div>`;
     } else {
         const rows = holdings.map(item => {
-            const resultClass = item.pnl >= 0 ? "positive" : "negative";
-            const resultLabel = item.pnl >= 0 ? "Gain" : "Loss";
+            const resultClass = MarketDesk.tone(displayedPnl(item.pnl));
             return `<tr>
                 <th scope="row"><strong>${escapeHTML(item.symbol)}</strong><span class="holding-company">${escapeHTML(stocks[item.symbol].name)}</span></th>
                 <td>${item.shares.toLocaleString(undefined,{maximumFractionDigits:6})}</td>
                 <td>${money(item.price)}<span class="holding-company">Fixed sample</span></td>
                 <td>${money(item.cost)}</td>
                 <td>${money(item.value)}</td>
-                <td class="${resultClass}">${resultLabel}: ${item.pnl >= 0 ? "+" : "−"}${money(Math.abs(item.pnl))}<span class="holding-company">${item.percent >= 0 ? "+" : "−"}${Math.abs(item.percent).toFixed(2)}% of cost</span></td>
-                <td><button type="button" class="secondary" onclick="closePosition('${escapeHTML(item.symbol)}')" aria-label="Review order to close ${escapeHTML(item.symbol)} position">Review close</button></td>
+                <td class="${resultClass}">${paperChange(item.pnl)}<span class="holding-company">${paperChange(item.percent,true)} of cost</span></td>
+                <td><button type="button" class="secondary" onclick="closePosition('${escapeHTML(item.symbol)}')" aria-label="Review close order for ${escapeHTML(item.symbol)} position">Review close</button></td>
             </tr>`;
         }).join("");
         const cards = holdings.map(item => `<article class="holding-card">
             <div class="holding-card-head"><strong>${escapeHTML(item.symbol)}</strong><span>${escapeHTML(stocks[item.symbol].name)}</span></div>
-            <dl><div><dt>Shares</dt><dd>${item.shares.toLocaleString(undefined,{maximumFractionDigits:6})}</dd></div><div><dt>Sample price</dt><dd>${money(item.price)}</dd></div><div><dt>Purchase cost basis</dt><dd>${money(item.cost)}</dd></div><div><dt>Sample holdings value</dt><dd>${money(item.value)}</dd></div><div><dt>Unrealized P/L</dt><dd class="${item.pnl >= 0 ? "positive" : "negative"}">${item.pnl >= 0 ? "Gain " : "Loss −"}${money(Math.abs(item.pnl))} (${item.percent >= 0 ? "+" : "−"}${Math.abs(item.percent).toFixed(2)}%)</dd></div></dl>
-            <button type="button" class="secondary" onclick="closePosition('${escapeHTML(item.symbol)}')">Review close order</button>
+            <dl><div><dt>Shares</dt><dd>${item.shares.toLocaleString(undefined,{maximumFractionDigits:6})}</dd></div><div><dt>Sample price</dt><dd>${money(item.price)}</dd></div><div><dt>Purchase cost basis</dt><dd>${money(item.cost)}</dd></div><div><dt>Sample holdings value</dt><dd>${money(item.value)}</dd></div><div><dt>Unrealized P/L</dt><dd class="${MarketDesk.tone(displayedPnl(item.pnl))}">${paperChange(item.pnl)} (${paperChange(item.percent,true)})</dd></div></dl>
+            <button type="button" class="secondary" onclick="closePosition('${escapeHTML(item.symbol)}')" aria-label="Review close order for ${escapeHTML(item.symbol)} position">Review close order</button>
         </article>`).join("");
         positions.innerHTML = `<div class="holdings-table-wrap"><table class="holdings-table"><caption class="visually-hidden">Paper holdings valued at fixed educational sample prices</caption><thead><tr><th scope="col">Company</th><th scope="col">Shares</th><th scope="col">Sample price</th><th scope="col">Cost basis</th><th scope="col">Holdings value</th><th scope="col">Unrealized P/L</th><th scope="col">Action</th></tr></thead><tbody>${rows}</tbody></table></div><div class="holding-cards">${cards}</div>`;
     }
@@ -2160,16 +1956,26 @@ function renderPortfolio() {
     $("buyingPower").textContent = money(metrics.cash);
     $("investedValue").textContent = money(metrics.marketValue);
     $("holdingsCostBasis").textContent = money(metrics.cost);
-    $("realizedPnl").textContent = `${metrics.realizedPnl >= 0 ? "+" : "−"}${money(Math.abs(metrics.realizedPnl))}`;
-    $("realizedPnl").className = metrics.realizedPnl >= 0 ? "positive" : "negative";
-    $("unrealizedPnl").textContent = `${metrics.unrealizedPnl >= 0 ? "+" : "−"}${money(Math.abs(metrics.unrealizedPnl))}`;
-    $("unrealizedPnl").className = metrics.unrealizedPnl >= 0 ? "positive" : "negative";
+    for (const id of ["realizedPnl","unrealizedPnl"]) {
+        $(id).textContent = paperChange(metrics[id]);
+        $(id).className = MarketDesk.tone(displayedPnl(metrics[id]));
+    }
     $("positionCount").textContent = holdings.length;
     updatePaperMetrics();
     updateAllocation(metrics, holdings);
     updatePortfolioConcentration(metrics, holdings);
     renderTradeHistory();
 
+}
+
+// Avoid rounding a small fractional position to zero or its complement to 100%.
+const portfolioShareFormat = new Intl.NumberFormat("en-US", {style:"percent", maximumFractionDigits:1});
+function allocationShare(value, total) {
+    if (!(total > 0)) return "—";
+    const fraction = value / total;
+    if (fraction > 0 && fraction < .001) return "<0.1%";
+    if (fraction > .999 && fraction < 1) return ">99.9%";
+    return portfolioShareFormat.format(fraction);
 }
 
 function updatePortfolioConcentration(metrics, holdings) {
@@ -2184,10 +1990,9 @@ function updatePortfolioConcentration(metrics, holdings) {
         output.textContent = "Your paper portfolio currently holds virtual cash. After a practice trade, you can compare each position’s weight with your holdings and your whole account.";
         return;
     }
-    const percentage = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
-    const investedShare = percentage.format(largest.value / metrics.marketValue);
-    const totalShare = percentage.format(largest.value / metrics.value);
-    const size = `${largest.symbol} is your largest holding: ${investedShare} of invested holdings and ${totalShare} of the account including virtual cash.`;
+    const investedShare = allocationShare(largest.value,metrics.marketValue);
+    const totalShare = allocationShare(largest.value,metrics.value);
+    const size = `${largest.symbol} is your largest holding at ${investedShare} of invested holdings and ${totalShare} of the account including virtual cash.`;
     const explain = "A larger position has more influence on holdings value. Companies can still share risks even when their weights are evenly spread.";
     output.textContent = `${size} ${explain}`;
 }
@@ -2201,12 +2006,21 @@ function updateAllocation(metrics, holdings) {
     let cursor = 0;
     const stops = slices.map(slice=>{const start=cursor;cursor+=slice.value/total*100;return `${slice.color} ${start.toFixed(3)}% ${cursor.toFixed(3)}%`;});
     chart.style.background = stops.length ? `conic-gradient(${stops.join(",")})` : "var(--panel2)";
-    chart.setAttribute("aria-label",`Account allocation includes virtual cash. ${slices.map(slice=>`${slice.label} ${money(slice.value)}, ${(slice.value/total*100).toFixed(1)} percent`).join("; ")}.`);
+    const center = document.createElement("span"), weight = document.createElement("strong"), label = document.createElement("small");
+    center.className = "allocation-center";
+    weight.textContent = allocationShare(metrics.cash,total);
+    label.textContent = "Virtual cash";
+    center.append(weight,label);
+    chart.replaceChildren(center);
+    // The adjacent list gives each holding's value and weight. Keep the
+    // chart's accessible summary short so a reader hears those totals once.
+    chart.setAttribute("aria-label",total ? `Virtual cash is ${weight.textContent} of the paper account.` : "No account value to allocate.");
     legend.replaceChildren();
     for (const slice of slices) {
         const item = document.createElement("li"), swatch = document.createElement("span"), label = document.createElement("span"), value = document.createElement("strong");
         swatch.className="allocation-swatch";swatch.style.backgroundColor=slice.color;swatch.setAttribute("aria-hidden","true");
-        label.textContent=slice.label;value.textContent=`${money(slice.value)} · ${(slice.value/total*100).toFixed(1)}%`;
+        label.textContent = slice.label;
+        value.textContent = `${displayOrderAmount(slice.value)} · ${allocationShare(slice.value,total)}`;
         item.append(swatch,label,value);legend.appendChild(item);
     }
 }
@@ -2231,6 +2045,15 @@ function updatePaperMetrics() {
 }
 
 
+function resetPaperDraft(symbol = currentSymbol) {
+    delete $("paperOrderForm").dataset.edited;
+    $("orderSide").value = "BUY";
+    $("orderShares").value = "1";
+    $("orderSymbol").value = symbol;
+    $("orderStatus").textContent = "";
+    updateOrderStudyChart();
+}
+
 function submitPaperOrder(event) {
 
     event.preventDefault();
@@ -2241,13 +2064,14 @@ function submitPaperOrder(event) {
     return placePaperOrder(symbol,side,shares);
 }
 
-function placePaperOrder(symbol,side,shares) {
-    if(paperOrderPending)return Promise.resolve(false);
+function placePaperOrder(symbol,side,shares,review = null) {
+    if(paperOrderPending || activePaperReview)return Promise.resolve(false);
     paperOrderPending=true;
     const submit=$("paperOrderForm")?.querySelector('button[type="submit"]');
-    if(submit){submit.disabled=true;submit.textContent="Reviewing order…";}
-    $("orderStatus").textContent=`Waiting to safely review ${side} ${shares} ${symbol}…`;
-    return withAppDataLock(() => placePaperOrderNow(symbol,side,shares), { onSettled:finishPaperOrder,onError: error => {
+    const opener = document.activeElement;
+    if(submit){submit.disabled=true;submit.textContent=review?"Saving paper trade…":"Reviewing order…";}
+    $("orderStatus").textContent = review ? "Saving your simulated trade…" : `Waiting to safely review ${side} ${shares} ${symbol}…`;
+    return withAppDataLock(() => placePaperOrderNow(symbol,side,shares,review,opener), { onSettled:finishPaperOrder,onError: error => {
         $("orderStatus").textContent=`Order not placed: ${error.message || "Could not safely save this order."}`;
         finishPaperOrder();
     } });
@@ -2256,26 +2080,95 @@ function placePaperOrder(symbol,side,shares) {
 function finishPaperOrder() {
     paperOrderPending=false;
     const submit=$("paperOrderForm")?.querySelector('button[type="submit"]');
-    if(submit){submit.disabled=false;submit.textContent="Review order";}
+    if(submit){submit.disabled=false;submit.textContent="Review paper order";}
 }
 
-function placePaperOrderNow(symbol,side,shares) {
+function isCurrentPaperReview(review) {
+    return review.actor === (profile?.email || null) && review.snapshot === savedSnapshot &&
+        review.price === stocks[review.symbol]?.price && !portfolioRecovery;
+}
+
+// Preview a pure PaperEngine result, then release the workspace lock. A reader
+// can leave the dialog open without blocking saves in other tabs.
+function showPaperReview(proposal) {
+    const {symbol,side,shares,price,total,cash,remaining,profit} = proposal;
+    const dialog = $("paperReview");
+    const buy = side === "BUY";
+    if (!document.querySelector("#portfolio-page.active")) {
+        $("orderStatus").textContent = "Review cancelled. No paper trade was saved.";
+        return;
+    }
+    $("paperReviewCompany").innerHTML = `${companyMark(symbol)}<span><strong>${buy ? "Buy" : "Sell"} ${shares} ${symbol}</strong>
+        <small>${escapeHTML(stocks[symbol].name)} · ${shares === 1 ? "1 share" : shares + " shares"}</small></span>`;
+    $("paperReviewPrice").textContent = money(price);
+    $("paperReviewTotalLabel").textContent = buy ? "Estimated cost" : "Estimated proceeds";
+    $("paperReviewTotal").textContent = displayOrderAmount(total);
+    $("paperReviewCash").textContent = money(cash);
+    $("paperReviewShares").textContent = remaining.toLocaleString("en-US",{maximumFractionDigits:6});
+    $("paperWeightLabel").textContent = symbol + " share of account";
+    $("paperReviewWeight").textContent = proposal.weight;
+    $("paperReviewProfitRow").hidden = buy;
+    $("paperReviewProfit").textContent = paperChange(profit);
+    dialog.returnValue = "";
+    try {
+        dialog.showModal();
+        activePaperReview = proposal;
+        $("orderStatus").textContent = "";
+    } catch {
+        $("orderStatus").textContent = "The preview could not open. No paper trade was saved. Please try again.";
+    }
+}
+async function resolvePaperReview() {
+    const proposal = activePaperReview;
+    activePaperReview = null;
+    if (!proposal) return;
+    const decision = $("paperReview").returnValue;
+    const status = $("orderStatus");
+    if (decision === "changed" || !isCurrentPaperReview(proposal)) {
+        status.textContent = "Your workspace changed. No paper trade was saved. Review the updated portfolio and try again.";
+    } else if (decision !== "save") {
+        status.textContent = "Order cancelled. No paper trade was saved.";
+        if (proposal.opener?.isConnected && proposal.opener.getClientRects().length) {
+            proposal.opener.focus({preventScroll:true});
+            return;
+        }
+    } else {
+        const {symbol,side,shares} = proposal;
+        await placePaperOrder(symbol,side,shares,proposal);
+    }
+    if (document.querySelector("#portfolio-page.active") && !getTopDialog()) status.focus();
+}
+
+function placePaperOrderNow(symbol,side,shares,review,opener) {
     const price = stocks[symbol]?.price;
     const status = $("orderStatus");
 
     try {
-        const nextAccount = window.PaperEngine.execute(account, symbol, side, shares, price);
-        const total = shares * price;
-        const position=account.positions[symbol];
-        const buyingPower=side==="BUY"?account.cash-total:account.cash+total;
-        const estimatedPnl=side==="SELL"?shares*(price-(position?.averagePrice||price)):0;
-        if (!window.confirm(`Order preview\n${side} ${shares} ${symbol}\nSample price: ${money(price)}\nEstimated ${side==="BUY"?"cost":"proceeds"}: ${money(total)}\nBuying power after: ${money(buyingPower)}${side==="SELL"?`\nEstimated realized P/L: ${money(estimatedPnl)}`:""}\nNo fees. Simulated money only. Confirm?`)) {
+        if (portfolioRecovery) throw new Error("A saved portfolio needs recovery. Export a backup before resetting it.");
+        // Check the exact reviewed context again under the newly acquired lock.
+        if (review && (!isCurrentPaperReview(review) || review.symbol !== symbol || review.side !== side || review.shares !== shares)) {
+            throw new Error("Your workspace changed. Review this paper trade again.");
+        }
+        const {total,cash,remaining,profit} = window.PaperEngine.preview(account,symbol,side,shares,price);
+        if (!review && typeof $("paperReview")?.showModal === "function") {
+            // The fixed execution and valuation prices agree. With no fees,
+            // the trade reallocates the same total account value.
+            const value = getPortfolioValue();
+            const current = (account.positions[symbol]?.shares || 0) * price;
+            const weight = allocationShare(current,value) + " to " + allocationShare(remaining * price,value);
+            const proposal = {symbol,side,shares,price,total,cash,remaining,profit,weight,opener,
+                actor:profile?.email || null,snapshot:savedSnapshot};
+            afterDataCommit(()=>showPaperReview(proposal));
+            return;
+        }
+        // Older browsers without a native dialog still require explicit confirmation.
+        if (!review && !window.confirm(`Order preview\n${side} ${shares} ${symbol}\nSample price: ${money(price)}\nEstimated ${side==="BUY"?"cost":"proceeds"}: ${displayOrderAmount(total)}\nBuying power after: ${money(cash)}${side==="SELL"?`\nEstimated realized P/L: ${money(profit)}`:""}\nNo fees. Simulated money only. Confirm?`)) {
             status.textContent="Order cancelled. No paper trade was saved.";
             return;
         }
 
         const previousAccount = account;
-        account = nextAccount;
+        account = window.PaperEngine.execute(account,symbol,side,shares,price);
         try {
             saveEverything();
         } catch (error) {
@@ -2284,11 +2177,14 @@ function placePaperOrderNow(symbol,side,shares) {
         }
 
         afterDataCommit(()=>{
-        renderPortfolio();
-        updateDashboard();
-        renderTradeHistory();
-        renderStockDetail();
-        status.textContent = `${side} completed: ${shares} ${symbol} · ${new Date().toLocaleString()} · simulated.`;
+            // Keep any different, unfinished form. A submitted ticket can follow
+            // the next company the learner selects in Markets again.
+            if ($("orderSymbol").value === symbol && $("orderSide").value === side &&
+                Number($("orderShares").value) === shares) resetPaperDraft(symbol);
+            renderPortfolio();
+            updateDashboard();
+            renderStockDetail();
+            status.textContent = `${side} completed: ${shares} ${symbol} · ${new Date().toLocaleString()} · simulated.`;
         });
     } catch (error) {
         status.textContent = error.message;
@@ -2328,10 +2224,11 @@ function resetPaperAccountNow() {
     }
 
     afterDataCommit(()=>{
-    $("orderStatus").textContent="Paper account reset.";
+    resetPaperDraft();
     if(!storageUnavailable && !usersRecovery)$("storageStatus").hidden=true;
     renderPortfolio();
     updateDashboard();
+    renderStockDetail();
     $("orderStatus").textContent = "Paper account reset. Lessons were retained.";
     });
 
@@ -2432,6 +2329,15 @@ function renderTradeHistory() {
     const box = $("tradeHistory");
     if (!box) return;
 
+    if (portfolioRecovery) {
+        tradeHistoryState?.dispose?.();
+        tradeHistoryState = null;
+        $("historyPagination").hidden = true;
+        $("historyViewControls").hidden = true;
+        $("tradeHistorySummary").textContent = "Saved trade history unavailable. Back up the original data below.";
+        box.replaceChildren();
+        return;
+    }
     const filters = readTradeHistoryFilters();
     const filterKey = JSON.stringify(filters);
     if (tradeHistoryState?.source !== account.history || tradeHistoryState.filterKey !== filterKey) {
@@ -2497,6 +2403,7 @@ function renderLessons() {
         const searchable=`${lesson.title} ${lesson.description} ${details.path||""} ${details.objective||""} ${lesson.body.replace(/<[^>]*>/g," ")}`.toLowerCase();
         return (currentLessonFilter==="all"||lesson.category===currentLessonFilter)&&(!query||searchable.includes(query));
     });
+    $("lessonCount").textContent = filtered.length + (filtered.length === 1 ? " lesson" : " lessons");
     box.innerHTML=filtered.length?filtered.map(lesson=>{
         const completed=lessonProgress[lesson.id]?.completed;
         const details=lessonDetails[lesson.id]||{path:lesson.category,difficulty:"Beginner",minutes:3,objective:lesson.description};
@@ -2505,23 +2412,46 @@ function renderLessons() {
             <h3>${escapeHTML(lesson.title)}</h3>
             <p>${escapeHTML(lesson.description)}</p>
             <div class="lesson-meta">${escapeHTML(details.difficulty)} · ${details.minutes} min</div>
-            <p class="lesson-objective"><strong>You'll learn:</strong> ${escapeHTML(details.objective)}</p>
-            <p class="lesson-completion">${completed?"✓ Completed":"Not completed"}</p>
-            <button class="primary" type="button" onclick="openLesson('${lesson.id}')">${completed?"Review lesson":"Start lesson"}</button>
+            <button id="startLesson-${lesson.id}" class="text-button" type="button" aria-label="${completed?"Completed · Review":"Start lesson"} ${escapeHTML(lesson.title)}" onclick="openLesson('${lesson.id}')">${completed?"Completed · Review":"Start lesson"} ${icon("arrow")}</button>
         </article>`;
     }).join(""):`<p class="empty-state">No lessons match this search and topic filter. Try another word or choose All.</p>`;
 }
 
+function nextLesson(afterId) {
+    const sequence = learningPaths.flatMap(path=>path.lessons);
+    const start = sequence.indexOf(afterId) + 1;
+    const id = [...sequence.slice(start), ...sequence.slice(0,start)].find(id=>!lessonProgress[id]?.completed);
+    return lessons.find(lesson => lesson.id === id);
+}
+function continueLearning() {
+    const next = nextLesson();
+    if (next) openLesson(next.id);
+    else showPage("learn");
+}
+
+function browseLessons() {
+    const search = $("lessonSearch");
+    search.scrollIntoView({block:"center"});
+    search.focus({preventScroll:true});
+}
+
 function renderLearningPaths() {
     const box=$("learningPathGrid");if(!box)return;
-    const next=learningPaths.flatMap(path=>path.lessons.map(id=>({path,id}))).find(item=>!lessonProgress[item.id]?.completed);
+    const next = nextLesson();
     const recommendation=$("recommendedNext");
-    if(recommendation)recommendation.textContent=next?`Recommended next: ${lessons.find(lesson=>lesson.id===next.id)?.title||"Continue learning"}`:"All path lessons completed. Revisit any topic to review.";
+    if(recommendation)recommendation.textContent=next?`Up next · ${next.title}`:"All path lessons completed. Revisit any topic to review.";
     box.innerHTML=learningPaths.map(path=>{
         const done=path.lessons.filter(id=>lessonProgress[id]?.completed).length;
-        const nextId=path.lessons.find(id=>!lessonProgress[id]?.completed)||path.lessons[0];
         const complete=done===path.lessons.length;
-        return `<article class="path-card"><div class="path-card-kicker">${done} of ${path.lessons.length} complete</div><h4>${escapeHTML(path.title)}</h4><p>${escapeHTML(path.description)}</p><div class="path-progress" role="progressbar" aria-label="${escapeHTML(path.title)} progress" aria-valuemin="0" aria-valuemax="${path.lessons.length}" aria-valuenow="${done}"><span style="width:${done/path.lessons.length*100}%"></span></div><button class="secondary" type="button" onclick="startLearningPath('${path.id}')">${complete?"Review path":`Continue · ${escapeHTML(lessons.find(lesson=>lesson.id===nextId)?.title||"Next lesson")}`}</button></article>`;
+        const image = {foundations:"bank",charts:"markets",orders:"orders",practice:"risk"}[path.id];
+        const action = complete ? "Review path" : done ? "Continue path" : "Start path";
+        return `<article class="path-card" data-path="${path.id}">
+            <div class="path-card-kicker">${icon(image)} ${done} of ${path.lessons.length} complete</div>
+            <h3>${escapeHTML(path.title)}</h3>
+            <p>${escapeHTML(path.description)}</p>
+            <div class="path-progress" role="progressbar" aria-label="${escapeHTML(path.title)} progress" aria-valuemin="0" aria-valuemax="${path.lessons.length}" aria-valuenow="${done}"><span style="width:${done/path.lessons.length*100}%"></span></div>
+            <button id="startPath-${path.id}" class="secondary" type="button" aria-label="${action} · ${escapeHTML(path.title)}" onclick="startLearningPath('${path.id}')">${action} ${icon("arrow")}</button>
+        </article>`;
     }).join("");
 }
 
@@ -2605,7 +2535,11 @@ function updateLessonProgress() {
 
         $("homeProgressText")
             .textContent =
-            `${percent}% complete`;
+            `${completed} of ${total} lessons complete · ${percent}%`;
+        const next = nextLesson();
+        $("nextLesson").innerHTML = next ?
+            `${icon("learn")}<span><small>Next lesson · ${lessonDetails[next.id].minutes} min</small><strong>${escapeHTML(next.title)}</strong></span>${icon("arrow")}` :
+            `${icon("learn")}<strong>Review completed lessons</strong>${icon("arrow")}`;
 
     }
 
@@ -2622,112 +2556,65 @@ function updateLessonProgress() {
 
 
 function openLesson(id) {
-
-    selectedLesson =
-        lessons.find(
-            lesson =>
-                lesson.id === id
-        );
-
-
-    if (!selectedLesson) return;
+    const lesson = lessons.find(item => item.id === id);
+    if (!lesson) return;
+    selectedLesson = lesson;
     lessonPresentation++;
-    currentQuizSubmission=null;
+    currentQuizSubmission = null;
 
-
-    $("lessonCategory")
-        .textContent =
-        lessonDetails[selectedLesson.id]?.path || selectedLesson.category;
-
-    const details=lessonDetails[selectedLesson.id]||{difficulty:"Beginner",minutes:3,objective:selectedLesson.description};
-    $("lessonMeta").textContent=`${details.difficulty} · ${details.minutes} minute read`;
-    $("lessonObjective").textContent=`Objective: ${details.objective}`;
-
-
-    $("lessonTitle")
-        .textContent =
-        selectedLesson.title;
-
-
-    $("lessonBody")
-        .innerHTML =
-        selectedLesson.body;
-
-
-    $("quizArea")
-        .innerHTML =
-        `
-            <h3>
-                Knowledge Check
-            </h3>
-
-            ${
-                selectedLesson.quiz
-                    .map(
-                        (question,index) => `
-
-                        <fieldset class="quiz-question">
-
-                            <legend>
-                                ${index + 1}.
-                                ${escapeHTML(
-                                    question.question
-                                )}
-                            </legend>
-
-                            <div class="quiz-choices">
-
-                                ${
-                                    question.choices
-                                        .map(
-                                            (choice,
-                                             choiceIndex) => `
-
-                                            <label>
-
-                                                <input
-                                                    type="radio"
-                                                    name="quiz${index}"
-                                                    value="${choiceIndex}"
-                                                >
-
-                                                ${escapeHTML(
-                                                    choice
-                                                )}
-
-                                            </label>
-                                        `
-                                        )
-                                        .join("")
-                                }
-
-                            </div>
-
-                        </fieldset>
-                    `
-                    )
-                    .join("")
-            }
-
-            <button
-                id="quizSubmit"
-                type="button"
-                class="primary wide"
-                onclick="submitQuiz()"
-            >
-                Submit Quiz
-            </button>
-
+    const details = lessonDetails[id];
+    const path = learningPaths.find(item => item.lessons.includes(id));
+    $("lessonCategory").textContent = path
+        ? `${details.path} · ${path.lessons.indexOf(id) + 1} of ${path.lessons.length}`
+        : details.path;
+    $("lessonMeta").textContent = `${details.difficulty} · ${details.minutes} min read`;
+    $("lessonObjective").textContent = details.objective;
+    $("lessonTitle").textContent = lesson.title;
+    $("lessonBody").innerHTML = lesson.body;
+    $("quizArea").innerHTML = `
+        <h3>Knowledge check</h3>
+        ${lesson.quiz.map((question,index) => `
+            <fieldset class="quiz-question">
+                <legend>${index + 1}. ${escapeHTML(question.question)}</legend>
+                <div class="quiz-choices">
+                    ${question.choices.map((choice,choiceIndex) => `
+                        <label>
+                            <input type="radio" name="quiz${index}" value="${choiceIndex}" required>
+                            ${escapeHTML(choice)}
+                        </label>`).join("")}
+                </div>
+            </fieldset>`).join("")}
+        <div id="quizFeedback">
+            <button id="quizSubmit" type="submit" class="primary wide">Submit Quiz</button>
             <div id="quizResult" role="status" aria-atomic="true"></div>
-        `;
+            <div id="quizActions"></div>
+        </div>`;
+    $("quizSubmit").disabled = false;
+    $("quizSubmit").textContent = "Submit Quiz";
 
-    $("quizSubmit").disabled=false;
-    $("quizSubmit").textContent="Submit Quiz";
-
-    showDialog("lessonModal");
-
+    if (getTopDialog()?.id === "lessonModal") {
+        // Advance within this dialog, retaining the original return target.
+        const panel = $("lessonModal").querySelector(".modal-box");
+        panel.scrollTop = 0;
+        panel.querySelector(".close")?.focus({preventScroll:true});
+    } else {
+        showDialog("lessonModal");
+    }
 }
 
+function clearQuizFeedback() {
+    $("quizResult").replaceChildren();
+    $("quizActions").replaceChildren();
+}
+
+function retryQuiz() {
+    const group = $("quizArea").querySelector(".quiz-question");
+    const choice = group?.querySelector(":checked") || group?.querySelector("input");
+    if (!choice) return;
+    choice.focus({preventScroll:true});
+    clearQuizFeedback();
+    group.scrollIntoView({block:"start"});
+}
 
 function closeLesson(){
     hideDialog("lessonModal");
@@ -2739,14 +2626,18 @@ function closeLesson(){
 }
 
 
-function submitQuiz() {
+function submitQuiz(event) {
+    event?.preventDefault();
     const lesson = selectedLesson;
     if (!lesson || currentQuizSubmission) return Promise.resolve(false);
     const answers = lesson.quiz.map((_, index) => document.querySelector(`input[name="quiz${index}"]:checked`)?.value);
     const submission={presentation:lessonPresentation,actor:profile?.email || null};
     currentQuizSubmission=submission;
+    clearQuizFeedback();
     const button=$("quizSubmit");
+    const questions = $("quizArea").querySelectorAll("fieldset");
     const submittedWithFocus = document.activeElement === button;
+    questions.forEach(group => group.disabled = true);
     if(button){button.disabled=true;button.textContent="Saving quiz…";}
     const ownsPresentation=()=>currentQuizSubmission===submission && lessonPresentation===submission.presentation && selectedLesson?.id===lesson.id;
     const view={
@@ -2758,127 +2649,68 @@ function submitQuiz() {
     };
     const finish=()=>{
         if(!ownsPresentation())return;
-        const restoreFocus = submittedWithFocus && view.isCurrent() &&
-            getTopDialog()?.id === "lessonModal" && document.activeElement === document.body;
+        const activeLesson = view.isCurrent() && getTopDialog()?.id === "lessonModal";
+        const restoreFocus = submittedWithFocus && activeLesson && document.activeElement === document.body;
         currentQuizSubmission=null;
         if(button){button.disabled=false;button.textContent="Submit Quiz";}
+        questions.forEach(group => group.disabled = false);
         if (restoreFocus) button.focus({ preventScroll: true });
+        // Keep the result beside the submit button without taking focus back
+        // from a reader who moved away during an asynchronous save.
+        if (activeLesson && [button, document.body].includes(document.activeElement)) {
+            $("quizFeedback").scrollIntoView?.({block:"start"});
+        }
     };
     return withAppDataLock(()=>submitQuizNow(lesson,answers,view),{onSettled:finish,onError:view.error});
 }
 
 function submitQuizNow(lesson, answers, view) {
+    const score = lesson.quiz.filter((q,i) => Number(answers[i]) === q.answer).length;
+    const total = lesson.quiz.length;
+    const percent = Math.round(score / total * 100);
+    const passed = percent >= 70;
 
-    if (!lesson) return;
-
-
-    let score = 0;
-
-
-    lesson.quiz
-        .forEach(
-            (question,index) => {
-
-                const selected = answers[index];
-
-
-                if (
-                    selected !== undefined &&
-                    Number(
-                        selected
-                    ) ===
-                    question.answer
-                ) {
-
-                    score++;
-
-                }
-
-            }
-        );
-
-
-    const total =
-        lesson.quiz.length;
-
-
-    const percent =
-        Math.round(
-            score /
-            total *
-            100
-        );
-
-
-    const passed =
-        percent >= 70;
-
-
-    const previousProgress=lessonProgress;lessonProgress={...lessonProgress};
-    lessonProgress[
-        lesson.id
-    ] = {
-
-        completed:
-            passed || previousProgress[lesson.id]?.completed===true,
-
-        score,
-
-        total,
-
-        percent,
-
-        date:
-            new Date()
-                .toISOString()
-
+    const previousProgress = lessonProgress;
+    const completed = passed || previousProgress[lesson.id]?.completed === true;
+    lessonProgress = {
+        ...previousProgress,
+        [lesson.id]: { completed, score, total, percent, date:new Date().toISOString() }
     };
+    try {
+        saveEverything();
+    } catch (error) {
+        lessonProgress = previousProgress;
+        view.error(error);
+        return;
+    }
 
+    afterDataCommit(() => {
+        updateLessonProgress();
+        renderLessons();
+        if (!view.isCurrent()) return;
 
-    try{saveEverything();}catch(error){lessonProgress=previousProgress;view.error(error);return;}
-
-    afterDataCommit(()=>{
-    updateLessonProgress();
-
-    renderLessons();
-
-
-    if (!view.isCurrent()) return;
-    const feedback=lesson.quiz.map((question,index)=>{
-        const chosen=answers[index];
-        const correct=question.choices[question.answer];
-        const lessonText=lesson.body.replace(/<[^>]*>/g," ").replace(/&[^;]+;/g," ").replace(/\s+/g," ").trim();
-        const explanation=question.explanation||lessonDetails[lesson.id]?.explanation||lessonText.slice(0,280)||lesson.description;
-        return `<li><strong>${escapeHTML(question.question)}</strong><br>${chosen!==undefined&&Number(chosen)===question.answer?"Correct.":`Correct answer: ${escapeHTML(correct)}.`} ${escapeHTML(explanation)}</li>`;
-    }).join("");
-
-    $("quizResult")
-        .innerHTML =
-        `
-            <div class="${
-                passed
-                    ? "quiz-success"
-                    : "quiz-failure"
-            }">
-
-                <h3>
-                    ${
-                        passed
-                            ? "Lesson complete!"
-                            : "Review and try again."
-                    }
-                </h3>
-
-                <p>
-                    Score:
-                    ${score}/${total}
-                    (${percent}%)
-                </p>
-                <h4>Answer review</h4><ol>${feedback}</ol>
-
-            </div>
-        `;
-
+        const feedback = lesson.quiz.map((question,index) => {
+            const correct = question.choices[question.answer];
+            const explanation = question.explanation || lessonDetails[lesson.id].explanation;
+            const answer = Number(answers[index]) === question.answer
+                ? "Correct." : `Correct answer: ${escapeHTML(correct)}.`;
+            return `<li><strong>${escapeHTML(question.question)}</strong><br>${answer} ${escapeHTML(explanation)}</li>`;
+        }).join("");
+        const next = passed ? nextLesson(lesson.id) : null;
+        const progress = passed && !next ? "All lessons complete." :
+            !passed && completed ? "Your earlier completion is saved." : "";
+        $("quizResult").innerHTML = `
+            <div class="${passed ? "quiz-success" : "quiz-failure"}">
+                <h3>${passed ? "Lesson complete!" : "Review and try again."}</h3>
+                <p>Score: ${score}/${total} (${percent}%) ${progress}</p>
+                <h4>Answer review</h4>
+                <ol>${feedback}</ol>
+            </div>`;
+        const action = next
+            ? `<button class="primary" type="button" onclick="openLesson('${next.id}')">Next lesson · ${escapeHTML(next.title)} ${icon("arrow")}</button>`
+            : passed ? "" : '<button class="primary" type="button" onclick="retryQuiz()">Try again</button>';
+        $("quizActions").innerHTML = action +
+            `<button class="${action ? "secondary" : "primary"}" type="button" onclick="closeLesson()">Done</button>`;
     });
 }
 
@@ -2893,7 +2725,10 @@ function askNova(prompt) {
         $("tutorStatus").textContent = "Turbo Tutor is finishing your previous request. Try the shortcut again in a moment.";
         return;
     }
-    return sendAI(prompt);
+    const response = sendAI(prompt);
+    // The starter buttons disappear as soon as the conversation begins.
+    $("chat")?.focus({preventScroll:true});
+    return response;
 }
 
 
@@ -2986,7 +2821,9 @@ async function sendAI(optionalMessage=null) {
     if(!message || tutorIsGenerating)return false;
     const epoch=generationEpoch,actor=profile?.email || null;
     const isCurrent=()=>epoch===generationEpoch && actor===(profile?.email || null);
+    $("tutorStatus").textContent="";
     tutorIsGenerating=true;$("aiSend").disabled=true;
+    $("chat").setAttribute("aria-busy","true");
     activeTutorAbortController=typeof AbortController==="function"?new AbortController():null;
     const cancelButton=$("aiCancel");if(cancelButton)cancelButton.hidden=false;
     let loading=null;
@@ -3019,11 +2856,20 @@ async function sendAI(optionalMessage=null) {
         if(mode==="guide" && /^\*\*Paper (portfolio snapshot|watchlist)\*\*/.test(answer)) mode="paper";
         if(web.articles.length && mode==="guide") mode="guide-news";
         if(web.articles.length && mode==="guide-news" && !asksForMarketOutcome(message)) {
-            answer="**Recent linked headlines**\n\n"+web.articles.slice(0,3).map(article=>`- ${article.title.replace(/\s+/g," ")}`).join("\n")+
+            answer="**Reports from the past five days**\n\n"+web.articles.slice(0,3).map(article=>`- ${article.title.replace(/\s+/g," ")}`).join("\n")+
                 "\n\nUse the source links to check the full report, publication time, and evidence.";
         }
         if(needsSearch && !web.articles.length)answer=`No current news sources could be retrieved. This answer is general education, not a report of current events.\n\n${answer}`;
-        loading.remove();loading=null;addChatMessage("assistant",answer,web.articles,TUTOR_MODE_LABELS[mode]);
+        // If someone scrolled back during a search or a streamed answer,
+        // replacing the temporary message must not jump away from their place.
+        const log = $("chat");
+        const reading = log.clientHeight && (loading.offsetHeight > log.clientHeight ||
+            log.scrollHeight - log.clientHeight - log.scrollTop > 24);
+        const position = log.scrollTop;
+        loading.remove();
+        loading = null;
+        addChatMessage("assistant",answer,web.articles,TUTOR_MODE_LABELS[mode]);
+        if (reading) log.scrollTop = position;
         const turn={role:"assistant",content:answer,mode};
         if(mode==="guide-news")turn.sources=web.articles;
         chatHistory.push(turn);chatHistory=chatHistory.slice(-40);
@@ -3034,7 +2880,14 @@ async function sendAI(optionalMessage=null) {
     }catch{
         if(isCurrent())$("tutorStatus").textContent="Tutor could not finish. Your draft is still available. You can try again.";
         return false;
-    }finally{if(loading)loading.remove();tutorIsGenerating=false;activeTutorAbortController=null;$("aiSend").disabled=false;if(cancelButton)cancelButton.hidden=true;}
+    } finally {
+        if (loading) loading.remove();
+        tutorIsGenerating = false;
+        activeTutorAbortController = null;
+        $("chat").setAttribute("aria-busy","false");
+        $("aiSend").disabled = false;
+        if (cancelButton) cancelButton.hidden = true;
+    }
 }
 
 function cancelAI() {
@@ -3056,9 +2909,13 @@ function isCurrentInfoRequest(message) {
     return directHeadlineSearch.test(message) || timelyMarketQuestion;
 }
 
-function mentionsSampleCompany(message) {
+function companiesInMessage(message) {
     const normalized=normalizeTutorTerms(message);
-    return Object.values(stocks).some(stock=>tutorPhraseMatches(normalized,stock.symbol) || tutorPhraseMatches(normalized,stock.name));
+    return Object.values(stocks).filter(stock=>tutorPhraseMatches(normalized,stock.symbol) || tutorPhraseMatches(normalized,stock.name));
+}
+
+function mentionsSampleCompany(message) {
+    return companiesInMessage(message).length > 0;
 }
 
 function asksForMarketOutcome(message) {
@@ -3084,24 +2941,32 @@ function cleanTutorSource(article) {
 
 
 async function searchTutorWeb(message, signal) {
-
+    const empty = {articles:[],fetchedAt:""};
+    const companies = companiesInMessage(message);
+    const symbol = companies.length === 1 ? companies[0].symbol : "";
+    // Share market and company feeds with News. Only a custom search needs
+    // user-entered terms, and never include earlier messages or portfolios.
+    const query = message === "Find current market headlines." ? "stock market" : message.slice(0,180);
+    const params = symbol ? "symbol=" + symbol : "q=" + encodeURIComponent(query);
     try {
-        const response = await fetch(
-            `/api/search?q=${encodeURIComponent(message.slice(0, 180))}`,
-            {cache:"no-store",signal:signal&&typeof AbortSignal.any==="function"?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)}
-        );
-
-        if (!response.ok) return { articles: [], fetchedAt: "" };
-
+        const timeout = AbortSignal.timeout(15000);
+        const response = await fetch("/api/search?" + params, {
+            cache:"no-store",
+            signal: signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal,timeout]) : timeout
+        });
+        if (!response.ok) return empty;
         const result = await response.json();
-        return {
-            articles: Array.isArray(result?.articles)?result.articles.slice(0,20).map(cleanTutorSource).filter(Boolean).slice(0,4):[],
-            fetchedAt: typeof result?.fetchedAt === "string" ? result.fetchedAt.slice(0,48) : ""
-        };
-    } catch (error) {
-        return { articles: [], fetchedAt: "" };
+        const articles = window.MarketContext.articles(result,symbol)
+            .map(article => {
+                // Preserve the established backup format and keep the byline when saved.
+                const byline = article.publisher ? " — " + article.publisher.slice(0,75) : "";
+                const title = article.title.slice(0,200-byline.length) + byline;
+                return cleanTutorSource({...article,title});
+            }).filter(Boolean).slice(0,4);
+        return {articles, fetchedAt: typeof result?.fetchedAt === "string" ? result.fetchedAt.slice(0,48) : ""};
+    } catch {
+        return empty;
     }
-
 }
 
 
@@ -3240,8 +3105,11 @@ async function generateLocalAnswer(bubble,epoch=generationEpoch,retrievalQuery="
     for await (const chunk of stream){
         if(epoch!==generationEpoch)break;
         answer += chunk.choices?.[0]?.delta?.content || "";
+        const log = $("chat");
+        const follow = !log.clientHeight || (bubble.offsetHeight <= log.clientHeight &&
+            log.scrollHeight - log.clientHeight - log.scrollTop < 24);
         bubble.querySelector("p").innerHTML = formatAI(answer || "Generating on your device...");
-        $("chat").scrollTop = $("chat").scrollHeight;
+        if (follow) revealTutorReply(log);
     }
 
     if(timedOut || !answer.trim())throw new Error("The on-device model did not complete its response.");
@@ -3264,13 +3132,14 @@ function builtInTutor(message, request=resolveTutorRequest(message)) {
             : `Not quite. The correct answer is ${quiz.explanation}\n\nAsk for another question to keep practicing.`;
     }
     if (request.followUp && !request.topic) return "Tell me which concept you want to explore. For example, ask for a dividend-yield example or an explanation of limit orders.";
-    if (asksForMarketOutcome(message)) return "Turbo Tutor can explain market concepts and summarize linked headlines. Open the Daily Update or Markets for provider quotes and their timestamps. Future prices are uncertain.";
+    if (asksForMarketOutcome(message)) return "Turbo Tutor can explain market concepts and summarize linked headlines. Open the Daily Market Update or Trending for provider quotes and timestamps. Markets uses separate fixed practice prices. Future prices are uncertain.";
 
     if (!requestsTutorQuiz(message) && /\b(spread|bid ask)\b/.test(normalized) && /\b(limit|orders?)\b/.test(normalized)) {
         return "**Bid-ask spread and limit orders**\n\nThe bid is the highest displayed buy offer, the ask is the lowest displayed sell offer, and the spread is ask minus bid. A wider spread means a larger gap between them; it does not mean the market price is simply higher.\n\n**Example:** A $24.98 bid and $25.00 ask have a $0.02 spread. If they widen to $24.90 and $25.10, the spread is $0.20. A buy limit at $25.00 will not fill against a $25.10 ask unless an eligible seller appears at $25.00 or lower. It may remain unfilled.\n\n**Self-check:** What is the spread between a $9.95 bid and a $10.05 ask?";
     }
 
-        if (!requestsTutorQuiz(message) && isPaperWorkspaceRequest(normalized)) {
+    if (!requestsTutorQuiz(message) && isPaperWorkspaceRequest(normalized)) {
+            if (portfolioRecovery) return "Your saved paper portfolio could not be read. Open Portfolio to export a backup before resetting anything.";
             if (/\bwatchlist\b/.test(normalized)) {
                 const symbols=account.watchlist.filter(symbol=>Object.hasOwn(stocks,symbol));
                 return `**Paper watchlist**\n\n${symbols.length?symbols.join(", "):"Your watchlist is empty."}\n\nOpen Markets to study or update your sample watchlist.`;
@@ -3335,6 +3204,42 @@ function builtInTutor(message, request=resolveTutorRequest(message)) {
 }
 
 const TUTOR_TOPICS = [
+        {
+            terms: ["market overview", "market breadth", "advance decline"],
+            title: "Reading market breadth",
+            definition: "Count advancing, unchanged and declining stocks over the same period. Check the list of companies first. A watchlist can move very differently from a broad index.",
+            example: "In a hypothetical list of ten stocks, four advance, one is flat and five decline. The largest company could lift a market-cap-weighted index even as more companies fall than rise.",
+            followUpExample: "If two of ten symbols have stale prices, report the eight comparable stocks and mark the missing two. Counting the two as unchanged would distort breadth.",
+            check: "Compare timestamps and price delays. The Daily Market Update covers Turbo Stocks’ tracked companies only."
+        },
+        {
+            terms: ["stock indexes", "stock indices", "market index", "market indexes", "market indices"],
+            title: "Comparing US stock indexes",
+            definition: "The S&P 500 tracks large US companies using float-adjusted market value. The Nasdaq-100 tracks large non-financial Nasdaq listings. The Dow Jones Industrial Average weights 30 companies by share price.",
+            example: "A 100-point move means different things for indexes starting at different levels. Compare percentage returns from the same start and end times.",
+            check: "Check the symbol and source. An index, a futures contract and a derivative tracking the index can have different prices and trading hours."
+        },
+        {
+            terms: ["market movers", "top movers", "stock movers", "gainers and losers"],
+            title: "Investigating a large move",
+            definition: "Start with the last trade, the previous close and their timestamps. Compare the percentage change with other stocks and check whether volume is unusual for this time of day.",
+            example: "A hypothetical rise from $40 to $42 is a $2 gain, or 5%. A headline published later cannot explain the timing of that earlier jump by itself.",
+            check: "Verify the report with the issuer. Consider broader market changes, thin trading and competing explanations. Record what evidence would change your view."
+        },
+        {
+            terms: ["economic events", "economic calendar", "economic release", "economic releases"],
+            title: "Reading an economic release",
+            definition: "Check the agency’s calendar, time zone and release date. Compare the new figure with the prior figure, revisions and any sourced expectations.",
+            example: "Stronger hiring can support household spending. It can also change expectations for interest rates, so different companies may react differently.",
+            check: "Read the original release. Market prices may already reflect expectations, and other news can arrive at the same time."
+        },
+        {
+            terms: ["30 minute scenario", "30 minute outlook", "30 minute scenarios"],
+            title: "Reading the 30-minute scenarios",
+            definition: "The Daily Market Update uses recent one-minute prices. It keeps a small part of the observed trend for the base case, then adds and subtracts a measure of recent volatility to illustrate two alternatives.",
+            example: "If volatility doubles while direction stays similar, the distance between the upside and downside cases will generally increase.",
+            check: "These examples have no assigned probabilities. A halt, a new disclosure or a sudden change in liquidity can make the assumptions obsolete."
+        },
         {
             terms: ["pricing power", "gross margin impact", "ability to raise prices"],
             title: "Pricing power and margins",
@@ -3526,6 +3431,14 @@ const TUTOR_TOPICS = [
 
 function answerTutorTopic(message, request) {
     const normalized = normalizeTutorTerms(request.topic);
+    const chart = Object.values(stocks).find(stock => tutorPhraseMatches(normalized,stock.symbol + " chart"));
+    if (chart && !request.followUp) {
+        return `**Studying the ${chart.symbol} chart**\n\nCheck the source first. The 30-session study chart is fictional. TradingView supplies its own external chart, which may be delayed. I can explain how to read the charts but cannot see their current candles.\n\n` +
+            "1. Pick a time frame. Compare recent highs and lows, then check whether volume increased on the larger moves.\n" +
+            "2. Mark a prior high and low as possible resistance and support. A sustained move above the high with heavier volume would strengthen a bullish interpretation. A move below the low would challenge it.\n" +
+            "3. Compare RSI momentum with the trend and look for changes in the gap between the MACD and signal lines. Both use past prices and can give false signals.\n\n" +
+            "Before drawing a conclusion, verify the latest company disclosures and broader market conditions.";
+    }
     const matchingTopics = TUTOR_TOPICS.filter(item =>
         item.terms.some(term => tutorPhraseMatches(normalized,term))
     );
@@ -3552,7 +3465,7 @@ function answerTutorTopic(message, request) {
 
     const referenceNotes = findRelevantLessonNotes(request.topic);
     if (referenceNotes) {
-        return `**Relevant Academy notes**\n\n${referenceNotes}\n\nUse these notes as a starting point. They are general education and do not include live market data or a price prediction.`;
+        return `**Relevant lesson notes**\n\n${referenceNotes}\n\nUse these notes as a starting point. They are general education and do not include live market data or a price prediction.`;
     }
 
     const matchedLesson = lessons.find(lesson =>
@@ -3560,13 +3473,29 @@ function answerTutorTopic(message, request) {
     );
 
     if (matchedLesson) {
-        return `**${matchedLesson.title}**\n\n${matchedLesson.description}\n\nOpen this lesson in the Academy for the full explanation and knowledge check. I can also explain a specific term from it.\n\nThis built-in coach uses a fixed learning library. Current-news requests can include recent web sources; it cannot interpret uploaded images.`;
+        return `**${matchedLesson.title}**\n\n${matchedLesson.description}\n\nOpen Learn for the full lesson and knowledge check. I can also explain a specific term from it.\n\nThis built-in coach uses a fixed learning library. For current news, ask for linked headlines. Chart uploads support local text recognition.`;
     }
 
     return `I don’t have verified notes for “${message.trim().slice(0, 180)}” yet, and I don’t want to guess. Load the on-device model for broader questions, or try asking about market orders, dividends, financial statements, company comparisons, volume, position sizing, interest rates, P/E, or a lesson title. I can search recent headlines, but I can’t fetch live prices or predict them.`;
 
 }
 
+
+function tutorSourceLabel(article) {
+    return article.title + " · " + MarketDesk.stamp(article.publishedAt);
+}
+
+// Keep a long reply's first line visible, while letting short replies
+// follow the conversation. Scrolling the log alone leaves page focus intact.
+function revealTutorReply(log) {
+    if (!log.clientHeight) {
+        log.dataset.revealLast = "true";
+        return;
+    }
+    delete log.dataset.revealLast;
+    const reply = log.lastElementChild;
+    if (reply) log.scrollTop += reply.getBoundingClientRect().top - log.getBoundingClientRect().top;
+}
 
 function addChatMessage(
     role,
@@ -3613,7 +3542,7 @@ function addChatMessage(
         const badge=document.createElement("span");
         badge.className="tutor-mode";
         badge.textContent=mode;
-        bubble.appendChild(badge);
+        bubble.insertBefore(badge,bubble.querySelector("p"));
     }
 
     if (role === "assistant" && sources.length) {
@@ -3633,9 +3562,7 @@ function addChatMessage(
                 link.href = url.href;
                 link.target = "_blank";
                 link.rel = "noopener noreferrer";
-                const timestamp=typeof article.publishedAt==="string"&&Number.isFinite(Date.parse(article.publishedAt))
-                    ? ` · ${new Date(article.publishedAt).toLocaleDateString()}` : "";
-                link.textContent = article.title+timestamp;
+                link.textContent = tutorSourceLabel(article);
                 sourceList.appendChild(link);
             } catch (error) {
                 return;
@@ -3648,8 +3575,7 @@ function addChatMessage(
     }
 
 
-    chat.scrollTop =
-        chat.scrollHeight;
+    revealTutorReply(chat);
 
 
     return bubble;
@@ -3756,6 +3682,13 @@ function globalSearch() {
 
     const tools = [
 
+        {title:"Home",action:()=>showPage("home")},
+        {title:"Trending",action:()=>showPage("trending")},
+        {title:"Daily Market Update",action:()=>openDailyBriefing()},
+        {title:"Study journal",action:()=>goToStudyJournal()},
+        {title:"Community Pulse",action:()=>showPage("community")},
+        {title:"Tools",action:()=>showPage("other")},
+        {title:"Copyright and sources",action:()=>showPage("copyright")},
         {
             title: "Markets",
             action:
@@ -3865,8 +3798,9 @@ function runSearchResult(index) {
 
     if (typeof action !== "function") return;
     closeGlobalSearch();
+    toggleHeaderSearch(false);
     action();
-    if (!document.querySelector(".modal.open")) $("main-content")?.focus({ preventScroll: true });
+    if (!getTopDialog() && !$("main-content").contains(document.activeElement)) $("main-content")?.focus({ preventScroll: true });
 
 }
 
@@ -4080,7 +4014,7 @@ function applyUser(user) {
     setLocal("novaSession",fresh.email);afterDataCommit(()=>{portfolioRecovery=false;
     profile={name:fresh.name,email:fresh.email,signedInAt:fresh.createdAt};
     account=restoreAccount(fresh.account);lessonProgress=restoreProgress(fresh.lessonProgress);savedSnapshot=persistedSignature();
-    resetWorkspace();updateProfileButton();updateDashboard();renderPortfolio();renderLessons();updateLessonProgress();});
+    resetWorkspace();updateProfileButton();updateDashboard();renderPortfolio();renderStockDetail();renderLessons();updateLessonProgress();});
 }
 
 async function submitAuthCore(fields) {
@@ -4217,7 +4151,7 @@ function signOut() {
 function signOutNow() {
     try{removeLocal("novaSession");}catch(error){reportStorage(`Sign out failed: ${error.message || "browser storage is unavailable"}. Your profile is still active.`);return;}
     afterDataCommit(()=>{profile=null;portfolioRecovery=false;const guest=guestState();account=restoreAccount(guest.account);lessonProgress=restoreProgress(guest.lessonProgress);
-    savedSnapshot=persistedSignature();resetWorkspace();updateProfileButton();updateDashboard();renderPortfolio();renderLessons();updateLessonProgress();closeProfileMenu();showPage("home");});
+    savedSnapshot=persistedSignature();resetWorkspace();updateProfileButton();updateDashboard();renderPortfolio();renderStockDetail();renderLessons();updateLessonProgress();closeProfileMenu();showPage("home");});
 }
 
 function persistTutorHistory() {
@@ -4372,7 +4306,7 @@ async function openInChatGPT() {
 }
 
 
-function toggleMiniTutor(forceOpen) {
+function toggleMiniTutor(forceOpen, returnFocus = true) {
 
     const panel = $("miniTutorPanel");
     const launcher = $("miniTutorLauncher");
@@ -4382,12 +4316,13 @@ function toggleMiniTutor(forceOpen) {
 
     panel.hidden = !open;
     launcher.setAttribute("aria-expanded", String(open));
-    launcher.textContent = open ? "Close AI" : "Ask AI";
+    launcher.querySelector("use")?.setAttribute("href", "/icons/ui.svg#" + (open ? "close" : "chat"));
+    launcher.setAttribute("aria-label",open ? "Close Turbo Tutor" : "Ask Turbo Tutor");
 
     if (open) {
         renderMiniTutorMessages();
         $("miniTutorInput").focus();
-    } else {
+    } else if (returnFocus) {
         launcher.focus({ preventScroll: true });
     }
 
@@ -4404,13 +4339,16 @@ function renderMiniTutorMessages() {
         return;
     }
 
+    const sources = item => (item.sources || []).map(cleanTutorSource).filter(Boolean).map(source =>
+        `<a href="${escapeHTML(source.link)}" target="_blank" rel="noopener noreferrer">${escapeHTML(tutorSourceLabel(source))}</a>`).join("");
     messages.innerHTML = recent.map(item => `
         <div class="mini-tutor-message ${item.role === "user" ? "user" : "assistant"}">
-            <p>${formatAI(item.content)}</p>
             ${item.role==="assistant" && tutorModeLabel(item.mode)?`<span class="tutor-mode">${escapeHTML(tutorModeLabel(item.mode))}</span>`:""}
+            <p>${formatAI(item.content)}</p>
+            ${item.mode==="guide-news"?`<div class="tutor-sources">${sources(item)}</div>`:""}
         </div>
     `).join("");
-    messages.scrollTop = messages.scrollHeight;
+    revealTutorReply(messages);
 
 }
 
@@ -4430,6 +4368,7 @@ async function submitMiniTutor(event) {
     }
 
     const submittedDraft=input.value;
+    if (document.activeElement === button) input.focus({preventScroll:true});
     button.disabled = true;
     $("miniTutorStatus").textContent = "Turbo Tutor is working…";
 
@@ -4440,7 +4379,7 @@ async function submitMiniTutor(event) {
         renderMiniTutorMessages();
         const reply=chatHistory.at(-1);
         $("miniTutorStatus").textContent = sent===false ? "Your draft is still here. You can try again."
-            : reply?.mode?.endsWith("-news") ? "Open the full Tutor tab to see the source links."
+            : reply?.mode?.endsWith("-news") ? "Check the source links and publication times before drawing conclusions."
             : "You can ask a follow-up or try a practice question.";
     } catch {
         if(epoch===generationEpoch)$("miniTutorStatus").textContent="Tutor could not finish. Your draft is still available.";
@@ -4650,8 +4589,9 @@ async function generateCopyrightManifest() {
     try {
         const sources = [
             { name: "html", url: "/" },
-            { name: "css", url: "/css" },
-            { name: "java", url: "/java" }
+            { name: "css", url: "/styles.css" },
+            { name: "java", url: "/app.js" },
+            ...["market-clock","market-context","briefing","paper-engine","study-chart","study-journal","trade-history","ui","workspace-store","bootstrap","sw"].map(name=>({name,url:"/"+name+".js"}))
         ];
         const hashes = {};
 
@@ -4696,13 +4636,18 @@ async function generateCopyrightManifest() {
    THEME
 ========================================================= */
 
-function toggleTheme() {
-
-    document.body.classList.toggle("light");
+function applyTheme(theme, initial = false) {
+    const light = theme === "light";
+    const changed = light !== document.body.classList.contains("light");
+    // Hover colors normally ease in. Switch the entire palette together
+    // so button labels never cross-fade through an unreadable contrast.
+    if (changed) document.body.dataset.themeChange = "true";
+    document.body.classList.toggle("light",light);
+    if (changed) requestAnimationFrame(()=>requestAnimationFrame(()=>delete document.body.dataset.themeChange));
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content",light ? "#ffffff" : "#121923");
+    $("themeHelp").textContent = (light ? "Light" : "Dark") + " theme selected. Switch to the " + (light ? "dark" : "light") + " theme.";
+    if (!changed || initial) return;
     window.StudyChart?.refreshTheme();
-
-    const theme=document.body.classList.contains("light")?"light":"dark";
-    const saving=withAppDataLock(() => setLocal("novaTheme",theme), {scope:"none",onError:error=>reportStorage(`Theme changed for this tab, but was not saved: ${error.message}`)});
 
     widgetsReady = {
         chart: "",
@@ -4724,7 +4669,19 @@ function toggleTheme() {
         loadNewsWidget(true);
     }
 
-    return saving;
+}
+
+function toggleTheme() {
+    const button = $("themeToggle");
+    if (button.getAttribute("aria-busy") === "true") return;
+    const theme = document.body.classList.contains("light") ? "dark" : "light";
+    button.setAttribute("aria-busy","true");
+    applyTheme(theme);
+    return withAppDataLock(() => setLocal("novaTheme",theme), {
+        scope:"none",
+        onError:error=>reportStorage(`Theme changed for this tab, but was not saved: ${error.message}`),
+        onSettled:()=>button.setAttribute("aria-busy","false")
+    });
 }
 
 
@@ -4742,9 +4699,7 @@ onDocumentReady(
             storageUnavailable = true;
         }
 
-        if (savedTheme === "light") {
-            document.body.classList.add("light");
-        }
+        applyTheme(savedTheme,true);
 
         if ($("storageStatus")) {
             $("storageStatus").hidden = !(storageUnavailable || portfolioRecovery || usersRecovery);
@@ -4752,6 +4707,18 @@ onDocumentReady(
         if (!navigator.locks?.request) reportStorage(SAFE_SAVE_UNAVAILABLE);
         if(window.workspaceAuthority?.warning||!window.workspaceAuthority?.available)reportStorage(window.workspaceAuthority?.warning||"Authoritative storage is unavailable. Available data is readable and exportable; allow site storage and reload to edit.");
 
+
+        bindStockPicker();
+        for (const [id,selector] of [["marketSearch","#stockList button"],["lessonSearch","#lessonList button"]]) {
+            $(id).addEventListener("keydown",event=>{
+                if (event.isComposing || !["Enter","ArrowDown"].includes(event.key)) return;
+                const first = document.querySelector(selector);
+                if (!first) return;
+                event.preventDefault();
+                if (event.key === "Enter") first.click();
+                else first.focus();
+            });
+        }
 
         const nav = $("mainNav");
 
@@ -4768,15 +4735,37 @@ onDocumentReady(
         document.addEventListener("click", (event) => {
             const wrap = event.target.closest(".profile-wrap");
             if (!wrap) closeProfileMenu();
+            if (!$("miniTutorPanel").hidden && !event.target.closest(".mini-tutor")) toggleMiniTutor(false, false);
+            if (!event.target.closest("#headerSearch, #searchToggle")) toggleHeaderSearch(false);
             if (!event.target.closest("#mobileMoreMenu, #mobileMoreButton")) toggleMobileMore(false);
         });
 
+        $("mobileMoreMenu")?.addEventListener("focusout", event => {
+            if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) &&
+                event.relatedTarget !== $("mobileMoreButton")) toggleMobileMore(false);
+        });
+        document.addEventListener("focusin", event => {
+            if (!$("miniTutorPanel").hidden && !event.target.closest(".mini-tutor")) toggleMiniTutor(false, false);
+            if (!$("mobileMoreMenu").hidden && !event.target.closest("#mobileMoreMenu, #mobileMoreButton")) toggleMobileMore(false);
+            if ($("searchToggle").getAttribute("aria-expanded") === "true" && !event.target.closest("#headerSearch, #searchToggle")) toggleHeaderSearch(false);
+        });
         $("profileButton")?.closest(".profile-wrap")?.addEventListener("focusout", event => {
             if (!event.currentTarget.contains(event.relatedTarget)) closeProfileMenu();
         });
 
         document.addEventListener("keydown", event => {
-            if (document.querySelector(".modal.open")) return;
+            if (document.querySelector(".modal.open") || $("paperReview").open || $("paperSwitch").open) return;
+            if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey &&
+                !event.target?.closest?.("input,textarea,select,[contenteditable]")) {
+                event.preventDefault();
+                toggleHeaderSearch(true);
+                return;
+            }
+            if (event.key === "Escape" && $("searchToggle").getAttribute("aria-expanded") === "true") {
+                toggleHeaderSearch(false);
+                if ($("searchToggle").getClientRects().length) $("searchToggle").focus();
+                return;
+            }
             if (event.key === "Escape" && !$("profileMenu")?.hidden) {
                 event.preventDefault();
                 closeProfileMenu();
@@ -4819,7 +4808,13 @@ onDocumentReady(
         window.addEventListener("hashchange", () => {
             const page = location.hash.replace("#", "");
             if (validPages.includes(page)) {
-                showPage(page);
+                // Browser navigation should not leave a dialog covering an unrelated page.
+                closeDailyBriefing();
+                if ($("paperReview").open) $("paperReview").close("cancel");
+                if ($("paperSwitch").open) $("paperSwitch").close("keep");
+                if ($("lessonModal").classList.contains("open")) closeLesson();
+                if ($("authModal").classList.contains("open")) closeAuth();
+                showPageFromHistory(page);
             }
         });
 
@@ -4833,12 +4828,12 @@ onDocumentReady(
             if (document.visibilityState === "hidden") {
                 saveBeforeTabCloses();
             } else if (document.querySelector("#trending-page.active")) {
-                loadTrendingWidgets(Date.now() - trendingWidgetsLoadedAt >= 60000);
+                MarketDesk.refreshTrending(true);
             }
         });
         window.addEventListener("focus", () => {
             if (document.querySelector("#trending-page.active")) {
-                loadTrendingWidgets(Date.now() - trendingWidgetsLoadedAt >= 60000);
+                MarketDesk.refreshTrending(true);
             }
         });
 
@@ -4860,32 +4855,28 @@ onDocumentReady(
                 orderSymbol.appendChild(option);
             });
             orderSymbol.addEventListener("change", updateOrderStudyChart);
+            $("paperOrderForm").addEventListener("input", event => {
+                event.currentTarget.dataset.edited = "true";
+                updateDraftMath();
+                if (!paperOrderPending) $("orderStatus").textContent = "";
+            });
             updateOrderStudyChart();
             $("paperOrderForm")?.addEventListener("submit", submitPaperOrder);
+            $("paperReview").addEventListener("close", resolvePaperReview);
+            $("paperSwitch").addEventListener("close", resolvePaperSwitch);
         }
 
+
+        document.querySelectorAll(".learn-tabs button").forEach(button => button.setAttribute("aria-pressed",String(button.classList.contains("active"))));
+        MarketDesk.initialize();
 
         const initialPage =
             validPages.includes(location.hash.replace("#", ""))
                 ? location.hash.replace("#", "")
                 : "home";
 
-        showPage(initialPage);
+        showPageFromHistory(initialPage);
 
-
-        const quoteList = [
-            "The goal isn't to predict every move. It's to build better decisions.",
-            "Learn the process before worrying about the result.",
-            "Good analysis starts with good questions.",
-            "A chart is evidence, not a crystal ball.",
-            "Practice turns information into understanding.",
-            "The best investor is always still learning."
-        ];
-
-        if ($("dailyQuote")) {
-            $("dailyQuote").textContent =
-                quoteList[Math.floor(Math.random() * quoteList.length)];
-        }
 
     }
 );
