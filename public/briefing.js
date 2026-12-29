@@ -11,9 +11,13 @@ const MarketDesk = (() => {
     const dateTime = dateFormat({month:"short", day:"numeric", year:"numeric", hour:"numeric", minute:"2-digit", timeZoneName:"short"});
     const time = dateFormat({hour:"numeric",minute:"2-digit",timeZoneName:"short"});
     const eventDay = dateFormat({weekday:"short", month:"short", day:"numeric"});
-    const quoteLabels = {recent:"Recent", delayed:"Delayed", historical:"Historical", stale:"Stale", unknown:"Time unverified"};
+    const quoteLabels = {recent:"Recent", delayed:"Delayed", historical:"Historical", halted:"Halt reported", "market-closed":"Closure reported", stale:"Stale", unknown:"Time unverified"};
     const reasons = {
         closed:"The regular session is closed.",
+        halted:"A trading halt was reported. Check the exchange for a resumption.",
+        "market-closed":"The quote provider reported an unscheduled market closure.",
+        "halt-check":"The trading status check is missing or out of date. Refresh before considering a scenario.",
+        recovering:"A reported trading resumption falls inside the 30-minute window. Wait for a full window of uninterrupted prices.",
         calendar:"The exchange calendar does not cover this date. Verify hours at the exchange.",
         "near-close":"Fewer than 30 minutes remain before the closing bell.",
         opening:"This quote is from the first 30 minutes of regular trading.",
@@ -75,15 +79,34 @@ const MarketDesk = (() => {
         return (session.phase === "holiday" ? "Exchange holiday. " : "") +
             (next ? "Next open " + eventDay.format(next) + " at " + time.format(next) + "." : "Check the exchange for the next session.");
     }
-    function trendHours(session) {
+    function reportedPause(checks) {
+        if (checks.some(check=>check.market === "closed")) return "Market closure reported";
+        if (checks.some(check=>check.market === "halted")) return "Market halt reported";
+        return "";
+    }
+    function trendHours(session,checks = []) {
+        if (reportedPause(checks)) return reportedPause(checks) + " · Check exchange notices";
         const hours = !session.isOpen ? schedule(session) : (session.earlyClose ? "Early close " : "Closes ") + time.format(session.closeAt);
         return label(session) + " · " + hours;
     }
-    function state(element, session) {
-        element.textContent = label(session);
-        element.dataset.phase = session.phase;
+    function state(element, session, checks = []) {
+        const pause = reportedPause(checks);
+        element.textContent = pause || label(session);
+        element.dataset.phase = pause ? "halted" : session.phase;
+    }
+    function renderHomeSession(session) {
+        const checks = clock.tradingChecks(reference,Date.now(),session);
+        state($("homeSession"),session,checks);
+        $("homeDate").textContent = day.format(Date.now());
+        $("homeSessionNote").textContent = reportedPause(checks) ?
+            "Open the update for the source and check the exchange for changes." :
+            schedule(session) + " Review market breadth, movers and upcoming events.";
     }
     function delay(quote) {
+        if (quote.priceBasis === "minute-close") {
+            return "1-min close · " + (quote.delayMinutes === 0 ? "no configured delay" :
+                quote.delayMinutes === 15 ? "15 min delay" : "delay unknown");
+        }
         if (quote.delayMinutes === null) return "delay unknown";
         return quote.delayMinutes === 0 ? "provider reports no delay" : quote.delayMinutes + " min delay";
     }
@@ -178,7 +201,13 @@ const MarketDesk = (() => {
                 return {error:`The ${provider} provider is unavailable. Retry in about ${minutes} minute${minutes === 1 ? "" : "s"}.`,wait:true};
             }
             if (payload?.code === "disabled") return {error:"External data is disabled on this server.",disabled:true};
-            if (payload?.code === "unconfigured") return {error:"A licensed quote feed is not configured on this server."};
+            if (payload?.code === "unconfigured") return {error:"A licensed quote feed is not configured on this server.",unconfigured:true};
+            if (response.ok && field === "quotes" && !payload.quotes?.length) {
+                const time = clock.timestamp(payload.firstIntervalAt);
+                if (Number.isFinite(time) && time > Date.now()) {
+                    return {error:"Waiting for the first completed one-minute bar. Check again after " + stamp(time) + "."};
+                }
+            }
             if (response.ok && Array.isArray(payload?.[field])) return {data:payload};
         } catch {}
         return {error:navigator.onLine === false ? "You’re offline. Reconnect and refresh." :
@@ -192,6 +221,7 @@ const MarketDesk = (() => {
         const result = await request("/api/trending-stocks","quotes");
         if (requestId === lastRequested) {
             reference = result.data || null;
+            renderHomeSession(clock.session());
             showReference(currentSymbol);
         }
         return result;
@@ -389,14 +419,28 @@ const MarketDesk = (() => {
             (page.news.data.fetchedAt ? " · " + (page.news.data.cached ? "cached " : "retrieved ") + stamp(page.news.data.fetchedAt) : ""));
         renderOnce($("dailyBriefSources"), sources.join("<br>") || (busy ? "Waiting for providers…" : "No quote or news feed returned usable data."));
     }
-    function renderSession(session) {
-        state($("dailyBriefSession"),session);
+    function renderSession(session, view) {
+        const checks = view?.checks || [];
+        state($("dailyBriefSession"),session,checks);
         $("dailyBriefDate").textContent = day.format(Date.now());
-        renderOnce($("dailyBriefSchedule"), `${schedule(session)} ${sourceLink(clock.sources.nyse,"Exchange hours")} · Scheduled hours exclude unexpected halts.`);
+        const hours = reportedPause(checks) ? "The reported pause overrides scheduled hours." : schedule(session);
+        const notes = checks.map(check=>{
+            const source = check.via === "nasdaq" ? sourceLink(clock.sources.halts,"Nasdaq Trader") :
+                check.via === "feed" ? quoteSource(view) : "Status provider";
+            const when = Number.isFinite(check.at) ? " · " + stamp(check.at) : "";
+            const paused = view.all.filter(q=>check.halted.includes(q.symbol)).map(q=>q.symbol);
+            const resumed = view.all.filter(q=>check.recovering.includes(q.symbol)).map(q=>q.symbol);
+            const info = check.market === "closed" ? "Market closure reported" : check.market === "halted" ? "Market-wide halt reported" :
+                [paused.length && "Halt reported for " + paused.join(", "),resumed.length && "Recent resumption for " + resumed.join(", ")].filter(Boolean).join(". ");
+            return `<br>${source}${when} · ${info || (check.valid ? "No tracked halt flagged" : "Trading status unavailable")}.${check.valid ? "" : " Refresh to verify. Scenarios paused."}`;
+        });
+        renderOnce($("dailyBriefSchedule"), `${hours} ${sourceLink(clock.sources.nyse,"Exchange hours")} · ${sourceLink(clock.sources.halts,"Trading halts")}${notes.join("")}`);
     }
     function renderQuotes(page, view) {
         page.view = view;
         const {all, ranked, excluded, session} = view;
+        renderSession(session,view);
+        $("briefProvider").hidden = !!page.quotes.disabled;
         const n = all.length;
         const summary = $("dailyBriefSummary");
         const movers = $("dailyBriefMovers");
@@ -418,7 +462,8 @@ const MarketDesk = (() => {
             "Quote times or delays vary. Compare with care." :
             `Median change <b class="${tone(view.median)}">${signed(view.median,true)}</b>`;
         renderOnce($("scopeCount"),`<span class="visually-hidden">${ranked.length} comparable ${scope} symbols. </span>${median}`);
-        const missing = n ? "No quotes are recent enough to compare for this session." :
+        const missing = excluded.some(q=>["halted","market-closed"].includes(q.status)) ?
+            "No comparable quotes. Paused symbols are excluded from rankings and scenarios." : n ? "No quotes are recent enough to compare for this session." :
             "No usable USD quotes with a previous close were returned.";
         renderOnce(summary, emptyList ? scopeMessage() : ranked.length ?
             `${basis} vs. previous close · ${ranked.length} of ${view.expected} ${scope} stock${view.expected === 1 ? "" : "s"}.<br>
@@ -435,11 +480,16 @@ const MarketDesk = (() => {
             ranked.find(q=>q.symbol === page.symbol && !selected.includes(q));
         if (focus) selected.push(focus);
         const unavailable = page.symbol && !selected.some(q=>q.symbol === page.symbol);
-        const stale = unavailable && excluded.some(q=>q.symbol === page.symbol && q.status === "stale");
-        const notice = stale ? `The ${page.symbol} quote has expired. Refresh to check for a new price.` :
+        const excludedQuote = unavailable && excluded.find(q=>q.symbol === page.symbol);
+        const paused = ["halted","market-closed"].includes(excludedQuote?.status);
+        const notice = paused ? page.symbol + " · " + reasons[excludedQuote.status] : excludedQuote?.status === "stale" ? `The ${page.symbol} quote has expired. Refresh to check for a new price.` :
             `No comparable quote for ${page.symbol}.`;
         const omitted = unavailable ?
-            `<div data-mover-unavailable><p class="feed-note">${notice}</p>${primarySources(page.symbol)}
+            `<div data-mover-unavailable><p class="feed-note">${notice}</p>
+            <div class="primary-sources">
+                ${sourceLink("https://www.tradingview.com/chart/?symbol=" + encodeURIComponent(stocks[page.symbol].exchange + ":" + page.symbol),page.symbol + " chart on TradingView")}
+                <button type="button" class="text-button" onclick="closeDailyBriefing();openCompanyNews('${page.symbol}')">${page.symbol} news ${icon("arrow")}</button>
+            </div>${primarySources(page.symbol)}
             ${companyEventHTML(clock.companyEvent(page.symbol))}</div>` : "";
         function clearSelection() {
             if ($("readRecap") === document.activeElement) $("moverSymbol").focus();
@@ -459,7 +509,7 @@ const MarketDesk = (() => {
         if (!selected.length) {
             movers.innerHTML = `${omitted}<p class="feed-note">${ranked.length ? "All comparable symbols are unchanged." :
                 "No comparable movers. " + sourceLink("https://www.nasdaq.com/market-activity/stocks","Browse Nasdaq")} </p>
-                <p class="small">30-minute scenario unavailable. ${session.isOpen ? "A fresh quote and recent minute history are required." :
+                <p class="small">30-minute scenario unavailable. ${reportedPause(view.checks) ? "Check the exchange before trading resumes." : session.isOpen ? "A fresh quote and recent minute history are required." :
                     reasons[session.phase === "unknown" ? "calendar" : "closed"]}${session.isOpen ? "" : nextWindow(session,"closed")}</p>`;
             return clearSelection();
         }
@@ -482,11 +532,31 @@ const MarketDesk = (() => {
         selectMover(page,initial.symbol);
         if (readingMovers && !active.isConnected && !movers.contains(document.activeElement)) detail.focus();
     }
-    function nextWindow(session, reason) {
+    function nextWindow(session, reason, basis) {
         const open = reason === "opening" ? session.openAt :
             ["closed","near-close"].includes(reason) ? session.nextOpenAt : null;
         if (!open) return "";
-        return ` A full window needs fresh one-minute data through ${stamp(open + 30 * 60000)} or later.`;
+        return ` A full window needs fresh one-minute data through ${stamp(open + (basis === "minute-close" ? 31 : 30) * 60000)} or later.`;
+    }
+    function earlierCases(quote) {
+        const review = context.earlierReview(quote);
+        if (!review) return "";
+        const gap = value => value > 0 && value < .005 ? "under 0.01" : value.toFixed(2);
+        const count = review.windows.length;
+        return `<details class="case-review">
+            <summary>Earlier this session · ${count} completed ${count === 1 ? "window" : "windows"}</summary>
+            <p>How close was the base case? Each row uses the preceding 30 minutes to reconstruct a case, then checks it against the next 30.</p>
+            <table>
+                <caption>${quote.symbol} · 30-minute changes ending at the times shown</caption>
+                <thead><tr><th scope="col">End time</th><th scope="col">Base</th><th scope="col">Actual</th></tr></thead>
+                <tbody>${review.windows.map(row=>`<tr><th scope="row">${time.format(row.end)}</th>
+                    <td>${signed(row.base,true)}</td><td>${signed(row.actual,true)}</td></tr>`).join("")}</tbody>
+            </table>
+            <p>Average absolute error in percentage points</p>
+            <dl><div><dt>Base case</dt><dd>${gap(review.meanError)}</dd></div>
+                <div><dt>No change</dt><dd>${gap(review.flatError)}</dd></div></dl>
+            <p>The no-change comparison assumes the starting price held. This small retrospective uses up to three completed periods. It skips gaps and cannot establish predictive accuracy.</p>
+        </details>`;
     }
     function outlook(quote, session) {
         const e = quote.estimate30m;
@@ -499,11 +569,11 @@ const MarketDesk = (() => {
                 (quote.change ? ` A return to ${prior} would erase the last session’s ${move}.` : "") :
                 quote.change === 0 ? `Watch whether ${quote.symbol} moves away from its prior close of ${prior} as new trades arrive.` :
                 `With fresh trades, check whether ${quote.symbol} stays ${quote.change > 0 ? "above" : "below"} ${prior}, the prior close. Crossing back would erase the observed ${move}.`;
-            return `<h4>30-minute scenario unavailable</h4><p>${reason}${nextWindow(session,quote.scenarioReason)}</p><p>${watch}</p>`;
+            return `<h4>30-minute scenario unavailable</h4><p>${reason}${nextWindow(session,quote.scenarioReason,quote.priceBasis)}</p><p>${watch}</p>`;
         }
         const item = (name,key,condition) =>
             `<div><span>${name}</span><strong>${money(quote.price + e[key])}</strong>
-            <b class="${tone(e[key])}">${signed(e[key])} (${signed(e[key+"Percent"],true)})</b><p>${condition}</p></div>`;
+            <b class="${tone(e[key])}">${signed(context.dollarDifference(quote.price + e[key], quote.price))} (${signed(e[key+"Percent"],true)})</b><p>${condition}</p></div>`;
         const upper = money(e.recentHigh), lower = money(e.recentLow);
         const up = quote.price + e.high > e.recentHigh + .005 ?
             `If a move above the recent high of ${upper} holds.` : `If the price rises toward ${upper} without breaking out.`;
@@ -518,7 +588,7 @@ const MarketDesk = (() => {
         const inputs = e.windowChanges.map((change,i) => [5,15,30][i] + " min " + signed(change,true)).join(" · ");
         return `<h4>Next 30 minutes <span>to ${time.format(Date.parse(quote.marketTime)+1800000)}</span></h4>
             <p>${quote.symbol} moved ${signed(e.windowChanges[2],true)} over the last 30 minutes and ${signed(e.windowChanges[0],true)} over the last five.</p>
-            <p>Three illustrations from ${money(quote.price)} at ${time.format(Date.parse(quote.marketTime))}. No backtest, probabilities or guarantees.</p>
+            <p>Three illustrations from ${money(quote.price)} at ${time.format(Date.parse(quote.marketTime))}. Conditional examples only. No assigned probabilities or guarantees.</p>
             ${risks}
             <div class="scenario-grid">
                 ${item("Upside","high",up)}
@@ -526,13 +596,14 @@ const MarketDesk = (() => {
                 ${item("Downside","low",down)}
             </div>
             <p>Recent minute prices ranged from ${lower} to ${upper}. A break outside that range, a new report or a halt could change the trend and volatility.</p>
+            ${earlierCases(quote)}
             <details class="estimate-method">
                 <summary>Inputs, assumptions &amp; risks</summary>
-                <p>${e.sampleBars} one-minute observations across 30 minutes.${gapNote} Last price in the series ${money(e.lastClose)} at ${stamp(e.lastBarTime)}. The latest minute may still be in progress.</p>
+                <p>${e.sampleBars} one-minute observations across 30 minutes.${gapNote} Last price in the series ${money(e.lastClose)} at ${stamp(e.lastBarTime)}. ${quote.priceBasis === "minute-close" ? "Each timestamp marks the end of a completed minute. The exact trade time may differ." : "The latest minute may still be in progress."}</p>
                 <p>${inputs}. ${e.directionalAgreement}/3 windows agree with the blended direction.</p>
                 <p>The 5, 15 and 30-minute average log returns per minute get weights of 50%, 30% and 20%. Project 30 minutes and keep 20% when all three directions agree, 10% for two and 4% otherwise. This case uses ${Math.round(e.shrink*100)}%, capped at half the recent volatility scale.</p>
                 <p>That scale is ${e.volatilityPercent.toFixed(2)}%, the square root of summed squared log returns. Upside and downside add or subtract one scale from the base log return, then convert to dollars. The distances illustrate sensitivity to changes in price. They have no statistical confidence level.</p>
-                <p>This unbacktested method assumes similar volatility and liquidity. News, halts, thin trading or a reversal can move the price beyond either case. Refresh to check new observations.</p>
+                <p>Dollar changes use the prices shown. Percentages use unrounded prices. This method assumes similar volatility and liquidity. News, halts, thin trading or a reversal can move the price beyond either case. Refresh to check new observations.</p>
             </details>`;
     }
     function traceSVG(geometry, compact = false) {
@@ -550,7 +621,7 @@ const MarketDesk = (() => {
         </svg>`;
     }
     function observedChart(quote) {
-        const trace = quote.observed30m;
+        const trace = quote.observed30m || quote.partial30m;
         if (!trace) {
             if (quote.scenarioReason === quote.historyReason) return "";
             const explanation = Object.hasOwn(reasons,quote.historyReason) ? reasons[quote.historyReason] : reasons.missing;
@@ -572,7 +643,7 @@ const MarketDesk = (() => {
         const limits = geometry.low === geometry.high ? "No change from the start" :
             `${signed(geometry.low,true)} to ${signed(geometry.high,true)} from the start`;
         return `<figure class="market-trace">
-            <figcaption><strong>Observed · 30 min</strong><span class="trace-reading"></span></figcaption>
+            <figcaption><strong>${quote.partial30m ? "Partial history" : "Observed"} · 30 min</strong><span class="trace-reading"></span></figcaption>
             <div class="trace-plot ${tone(changes[30])}">
                 ${traceSVG(geometry)}${markers}
                 <span class="trace-cursor" aria-hidden="true"><i></i></span>
@@ -581,7 +652,7 @@ const MarketDesk = (() => {
             </div>
             <div class="trace-axis"><span>${time.format(clock.timestamp(trace.startTime))}</span>
                 <span>${shortDay.format(end)}</span><span>${time.format(end)}</span></div>
-            <div id="traceNote">${quoteLabels[quote.status]} · ${limits}. Drag or use arrow keys.${gapCount ? " " + gapCount + " missing minute" + (gapCount === 1 ? "." : "s.") : ""}</div>
+            <div id="traceNote">${quote.partial30m ? `<b>${31-gapCount} of 31 observations.</b> Gaps rule out scenarios and 30-minute rankings. ` : ""}${quoteLabels[quote.status]} · ${limits}. Drag or use arrow keys.${gapCount ? " " + gapCount + " missing minute" + (gapCount === 1 ? "." : "s.") : ""}</div>
             ${schedule}
         </figure>`;
     }
@@ -615,11 +686,12 @@ const MarketDesk = (() => {
             input.focus();
         });
         input.addEventListener("input",read);
-        // WebKit can synthesize a mouse move at the last tap after scrolling
-        // to another company. Only track hover with a fine hovering pointer.
+        // A scroll can synthesize mouse movement at the previous pointer
+        // position, including after keyboard navigation to a release. While
+        // the slider owns focus, let only native input (keys or drag) edit it.
         const hover = window.matchMedia?.("(hover:hover) and (pointer:fine)");
         input.addEventListener("pointermove",event=>{
-            if (!hover?.matches || event.pointerType !== "mouse" || event.buttons) return;
+            if (document.activeElement === input || !hover?.matches || event.pointerType !== "mouse" || event.buttons) return;
             const box = input.getBoundingClientRect();
             input.value = Math.round((event.clientX-box.left)/box.width*30);
             read();
@@ -639,9 +711,9 @@ const MarketDesk = (() => {
             low > price || high < price || high - low < .005) return `<p class="small">${volume}</p>`;
         const position = (price - low) / (high - low) * 100;
         const nearHigh = position >= 50;
-        const distance = nearHigh ? high - price : price - low;
+        const distance = Math.abs(context.dollarDifference(nearHigh ? high : low, price));
         const edge = nearHigh ? "session high" : "session low";
-        const note = distance === 0 ? "At the " + edge :
+        const note = price === (nearHigh ? high : low) ? "At the " + edge :
             (distance < .005 ? "Under $0.01" : money(distance)) + (nearHigh ? " below " : " above ") + edge;
         return `<div class="session-range small" role="meter" aria-label="${q.symbol} price in the session range"
             aria-valuemin="${low}" aria-valuemax="${high}" aria-valuenow="${price}"
@@ -728,7 +800,7 @@ const MarketDesk = (() => {
         };
         // A refresh creates a new page. Within a page, only a selection or time
         // boundary should replace the recap and its disclosure / source links.
-        const key = [symbol,q.status,q.scenarioReason,q.observed30m?.endTime,event?.date].join("|");
+        const key = [symbol,q.status,q.scenarioReason,q.observed30m?.endTime,q.partial30m?.endTime,event?.date].join("|");
         if (key === page.detailKey) {
             showRelativeChange(q,page.view);
             if (requested) fillRelated(page);
@@ -746,7 +818,7 @@ const MarketDesk = (() => {
                 <button type="button" class="text-button" data-outlook aria-controls="moverOutlook" aria-label="Jump to ${symbol} outlook">Outlook ${icon("down")}</button>
             </div>
             <p><strong>Observed</strong> · ${symbol} ${q.change === 0 ? `was unchanged from the previous close of ${money(q.price)}` :
-                `${q.change > 0 ? "rose" : "fell"} ${money(Math.abs(q.priceChange))} (${signed(q.change,true)}) from ${money(q.previousPrice)} at the previous close to ${money(q.price)}`}.</p>
+                `${q.change > 0 ? "rose" : "fell"} ${context.dollarDifference(q.price,q.previousPrice) === 0 ? "less than $0.01" : money(Math.abs(context.dollarDifference(q.price,q.previousPrice)))} (${signed(q.change,true)}) from ${money(q.previousPrice)} at the previous close to ${money(q.price)}`}.</p>
             <p id="moverComparison"></p>
             ${sessionRange(q)}
             <p class="small">${quoteLabels[q.status]} · ${stamp(q.marketTime)} · ${delay(q)} · ${quoteSource(page.view,symbol)}</p>
@@ -761,7 +833,7 @@ const MarketDesk = (() => {
             <button type="button" class="secondary" data-draft-study>${icon("journal")} Draft a journal entry</button>
             <button type="button" class="text-button" onclick="closeDailyBriefing();openCompanyNews('${symbol}')">More news</button></div>`;
         showRelativeChange(q,page.view);
-        bindTrace(detail,q.observed30m);
+        bindTrace(detail,q.observed30m || q.partial30m);
         detail.setAttribute("aria-label", symbol + " recap and 30-minute outlook");
         detail.querySelector("[data-draft-study]")?.addEventListener("click",()=>draftStudy(page,symbol));
         detail.querySelector("[data-outlook]")?.addEventListener("click",()=>jumpTo("moverOutlook"));
@@ -832,6 +904,9 @@ const MarketDesk = (() => {
             $("dailyBriefBody").scrollTop = 0;
             $("dailyBriefIndices").open = false;
         }
+        $("briefProvider").open = false;
+        $("briefProvider").hidden = true;
+        toggleBriefProvider(false);
         $("indexLevels").replaceChildren();
         showIndices(page);
         renderSession(clock.session());
@@ -863,6 +938,8 @@ const MarketDesk = (() => {
     }
     function close() {
         brief = null;
+        $("briefProvider").open = false;
+        toggleBriefProvider(false);
         hideDialog("dailyBriefModal");
     }
 
@@ -889,6 +966,7 @@ const MarketDesk = (() => {
             const short = {
                 gaps:"History gaps", opening:"Opening session", missing:"No minute data",
                 "bars-stale":"Older history", stale:"Stale price", unknown:"Time unknown",
+                halted:"Halt reported", "market-closed":"Closure reported",
                 interval:"Wrong interval", "history-invalid":"History unverified"
             };
             const reason = Object.hasOwn(short,q.historyReason) ? short[q.historyReason] : "Conflicting data";
@@ -907,7 +985,7 @@ const MarketDesk = (() => {
         const feed = $("trendingList");
         const status = $("trendingSymbolsStatus");
         const session = view.session;
-        $("trendingSession").textContent = trendHours(session);
+        $("trendingSession").textContent = trendHours(session,view.checks);
         markScope("trend",trendSaved);
         if (trendSaved && !view.expected) {
             status.textContent = scopeMessage();
@@ -919,7 +997,10 @@ const MarketDesk = (() => {
         if (!view.all.length) {
             status.textContent = lastTrend.error || (trendSaved ? "No watchlist quotes were returned. Try All tracked or refresh later." :
                 "No usable quotes. Refresh to check the feed again.");
-            renderOnce(feed,`<p class="feed-note">${sourceLink("https://www.nasdaq.com/market-activity/stocks","Browse Nasdaq stocks")} · Practice prices remain available in Markets.</p>`);
+            renderOnce(feed,`<div class="feed-note">
+                ${lastTrend.disabled ? "" : '<button type="button" class="text-button" data-provider-quotes>View TradingView quotes ' + icon("down") + '</button> · '}
+                ${sourceLink("https://www.nasdaq.com/market-activity/stocks","Browse Nasdaq stocks")}
+                <p class="small">Practice prices remain available in Markets.</p></div>`);
             return;
         }
         const traces = view.ranked.filter(q=>q.observed30m);
@@ -930,14 +1011,14 @@ const MarketDesk = (() => {
         const delayNote = view.ranked.length >= 3 && context.relativeChange(view.ranked[0],view) === null ?
             " · Quote times or delays vary." : "";
         renderOnce(status,coverage(view) + " · " + observed + " with 30-minute history" + delayNote +
-            (view.excluded.length ? " · Stale and undated prices appear last." : ""));
+            (view.excluded.length ? " · Excluded prices appear last." : ""));
         const active = feed.contains(document.activeElement) ? document.activeElement.dataset.ticker : null;
         renderOnce(feed,`<div class="trend-head" aria-hidden="true"><span>Company</span><span>USD</span><span>Day</span><span>30 min · observed</span><span>As of · Eastern</span></div>` +
             context.trendOrder(view,$("trendSort").value).map(q=>`
                 <button type="button" class="trend-row" data-ticker="${q.symbol}" onclick="openStock('${q.symbol}')">
                     <span class="company-line">${companyMark(q.symbol)}<span><strong>${q.symbol}</strong><small>${escapeHTML(stocks[q.symbol].name)}</small></span></span>
                     <strong>${money(q.price)}</strong>
-                    <span class="${tone(q.change)}"><span class="visually-hidden">Day change </span>${signed(q.change,true)}<small>${signed(q.priceChange)}</small></span>
+                    <span class="${tone(q.change)}"><span class="visually-hidden">Day change </span>${signed(q.change,true)}<small>${signed(context.dollarDifference(q.price,q.previousPrice))}</small></span>
                     ${trendWindow(q,amplitude)}
                     <span>${stamp(q.marketTime)}<small>${quoteLabels[q.status]} · ${delay(q)}</small></span>
                 </button>`).join("") +
@@ -945,7 +1026,7 @@ const MarketDesk = (() => {
         if (active) (feed.querySelector('[data-ticker="' + active + '"]') || $("trendRefresh")).focus({preventScroll:true});
     }
     async function refreshTrending(automatic = false) {
-        if (trendPending || (automatic && (brief || Date.now() - trendCheckedAt < 45000))) return;
+        if (trendPending || (automatic && (brief || lastTrend?.disabled || lastTrend?.unconfigured || Date.now() - trendCheckedAt < 45000))) return;
         trendCheckedAt = Date.now();
         trendPending = true;
         markScope("trend",trendSaved);
@@ -1026,7 +1107,7 @@ const MarketDesk = (() => {
     let nextTick = 0, lastPhase = "", lastMinute = 0;
     function scheduleExpiry(quote) {
         const maxAge = (5 + (quote.delayMinutes || 0)) * 60000;
-        for (const last of [quote.marketTime,quote.observed30m?.endTime]) {
+        for (const last of [quote.marketTime,quote.observed30m?.endTime,quote.partial30m?.endTime]) {
             const expiry = clock.timestamp(last) + maxAge;
             if (expiry >= Date.now()) nextTick = Math.min(nextTick,expiry+1);
         }
@@ -1041,10 +1122,8 @@ const MarketDesk = (() => {
         const changedMinute = minute !== lastMinute;
         nextTick = (minute + 1) * 60000;
         if (transition || force) {
-            state($("homeSession"),session);
-            $("homeDate").textContent = day.format(now);
-            $("homeSessionNote").textContent = schedule(session) + " Review market breadth, movers and upcoming events.";
-            if (brief) renderSession(session);
+            renderHomeSession(session);
+            if (brief && !brief.quotes) renderSession(session);
             $("trendingSession").textContent = trendHours(session);
         }
         if (changedMinute || force) {
@@ -1059,14 +1138,17 @@ const MarketDesk = (() => {
             showIndices(brief);
             const view = scopedView(brief.quotes.data,brief.saved,now);
             const previous = brief.view;
-            const needsUpdate = transition || view.expected !== previous.expected || view.all.length !== previous.all.length ||
+            const needsUpdate = transition || view.checks.some((check,i)=>check.valid !== previous.checks[i]?.valid) || view.expected !== previous.expected || view.all.length !== previous.all.length ||
                 view.all.some((q,i) => q.symbol !== previous.all[i].symbol || q.status !== previous.all[i].status || q.scenarioReason !== previous.all[i].scenarioReason ||
-                    q.observed30m?.endTime !== previous.all[i].observed30m?.endTime);
+                    q.observed30m?.endTime !== previous.all[i].observed30m?.endTime || q.partial30m?.endTime !== previous.all[i].partial30m?.endTime);
             const eventChanged = brief.detailKey && (changedMinute || force) &&
                 brief.eventDate !== clock.companyEvent(brief.symbol,now)?.date;
             if (needsUpdate || eventChanged) {
                 renderQuotes(brief,view);
                 updateStatus(brief);
+            }
+            for (const check of view.checks) {
+                if (check.valid) nextTick = Math.min(nextTick,check.at + 180001);
             }
             for (const q of view.ranked) {
                 scheduleExpiry(q);
@@ -1097,6 +1179,12 @@ const MarketDesk = (() => {
         $("trendSort").addEventListener("change",()=>trendFilter(trendSaved));
         $("viewMoreQuotes").addEventListener("click",openQuotes);
         $("dailyBriefIndices").addEventListener("toggle",()=>showIndices(brief));
+        $("briefProvider").addEventListener("toggle",event=>{
+            toggleBriefProvider(brief && !event.currentTarget.hidden && event.currentTarget.open);
+        });
+        $("trendingList").addEventListener("click",event=>{
+            if (event.target.closest?.("[data-provider-quotes]")) jumpTo("providerQuotesTitle");
+        });
         $("dailyBriefWindows").addEventListener("click",event=>{
             const button = event.target.closest("[data-compare]");
             if (!button || !brief) return;

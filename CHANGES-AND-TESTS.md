@@ -1,5 +1,14 @@
 # Turbo Stocks changes and verification
 
+## Daily Market Update and market study tools · December 29, 2026
+
+- The existing Daily Market Update connects session hours, tracked breadth, index comparisons, daily movers, minute charts, dated reporting and upcoming releases. The selected company follows the reader into Markets, News and a journal draft. Portfolio entries and trades remain local simulations.
+- An intraminute print can now match its 30-minute anchor. Sparse series retain eligible partial charts and explicit gaps. They cannot supply cases or 30-minute rankings. Earlier windows compare the base calculation with subsequently observed changes and an unchanged-price benchmark.
+- The optional Alpaca SIP adapter reads market data only. The optional trading status check can block a scenario during a halt, after a resumption or while verification is unavailable. The exchange calendar covers scheduled sessions through 2029. See [market data and methodology](MARKET-DATA.md) for configuration, usage rights, verification and limits.
+- If a server quote is unavailable, a reader can use issuer, SEC, news and chart links. The separate TradingView panel provides stocks and sector ETFs on request. Its figures never enter Turbo Stocks calculations.
+- Real local checks covered a holiday weekend, premarket and regular US trading. During the regular session the corrected lookup found all 12 minute anchors, and an independent calculation matched all 12 sets of educational cases within rounding. The optional credentialed adapter was tested with controlled responses.
+- The suite includes 241 Node checks and 54 browser tests covering calculations, upstream failures, keyboard and touch, mobile layout, accessibility, local storage, offline behavior and the main study and paper-trading flows. See [verification instructions](README.md) for the commands.
+
 ## Simulated study charts and faster trade review
 
 - Markets and the paper order form now have an expandable TradingView Lightweight Charts panel. It shows 30 fictional sessions with candles, volume, a five-session moving average, and a session table. The panel loads its chart library on demand and offers a retry if the library fails to load.

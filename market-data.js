@@ -1,5 +1,7 @@
 "use strict";
 const MarketClock = require("./public/market-clock");
+const {createHaltCheck,batchStatus} = require("./providers/trading-status");
+const {loadAlpaca} = require("./providers/alpaca");
 const {indexNames, indexLevels} = require("./public/market-context");
 const SYMBOLS = new Map([
     ["AAPL","Apple"], ["MSFT","Microsoft"], ["NVDA","NVIDIA"], ["AMD","AMD"],
@@ -57,8 +59,11 @@ function observationWindow(quote, series, period, session) {
     const recent = [...bars.values()].filter(bar => bar.slot >= last.slot - 30);
     const periods = [5, 15, 30];
     const anchors = periods.map(minutes => bars.get(last.slot - minutes));
-    if (anchors.some(bar => !bar) || recent.length < 29 ||
-        recent.some((bar, i) => i && bar.slot - recent[i-1].slot > 2)) return {reason: "gaps"};
+    // A sparse sequence can illustrate observed trades without meeting the
+    // stricter model requirements. Never shift the start to fill a missing anchor.
+    if (!anchors[2] || recent.length < 16) return {reason:"gaps"};
+    const incomplete = anchors.some(bar => !bar) || recent.length < 29 ||
+        recent.some((bar, i) => i && bar.slot - recent[i-1].slot > 2);
 
     // Price metadata is often rounded to cents, while minute closes may retain
     // extra decimals. A discrepancy larger than that suggests mismatched series.
@@ -90,6 +95,7 @@ function observationWindow(quote, series, period, session) {
         changes[bar.slot - first.slot] = Number(value.toFixed(5));
     }
     const observed30m = {startTime:isoTime(first.time), endTime:isoTime(last.time), changes};
+    if (incomplete) return {reason:"gaps", partial30m:observed30m};
     return {observed30m, recent, last, periods, anchors, volatility};
 }
 
@@ -104,10 +110,19 @@ function intraday(quote, series, now) {
         return {historyReason, scenarioReason:block || "missing"};
     }
     const window = observationWindow(quote,series,period,session);
-    if (window.reason) return {historyReason:window.reason, scenarioReason:block || window.reason};
+    if (window.reason) return {historyReason:window.reason, scenarioReason:block || window.reason,
+        ...(window.partial30m ? {partial30m:window.partial30m} : {})};
     const {observed30m, recent, last, periods, anchors, volatility} = window;
     if (block) return {observed30m, scenarioReason:block};
 
+    const estimate30m = calculateCases(quote.price, recent, last, periods, anchors, volatility);
+    if (!estimate30m) return {observed30m, scenarioReason:"variation"};
+    const review = reviewEarlierWindows(series, period, Math.min(last.time,epoch(quote.marketTime)));
+    if (review.length) estimate30m.review = review;
+    return {observed30m, scenarioReason:null, estimate30m};
+}
+
+function calculateCases(price, recent, last, periods, anchors, volatility) {
     const rates = anchors.map((bar,i) => Math.log(last.price / bar.price) / periods[i]);
     const trend = rates[0] * .5 + rates[1] * .3 + rates[2] * .2;
     const agreement = trend === 0 ? 0 : rates.filter(rate => Math.sign(rate) === Math.sign(trend)).length;
@@ -115,12 +130,12 @@ function intraday(quote, series, now) {
     // The observed 30-minute scale is a stress case, without probabilities.
     const base = Math.max(-volatility / 2, Math.min(volatility / 2, trend * 30 * shrink));
     const returns = [base - volatility, base, base + volatility].map(Math.expm1);
-    const [low, move, high] = returns.map(value => quote.price * value);
+    const [low, move, high] = returns.map(value => price * value);
     if (![low, move, high, volatility].every(Number.isFinite) || Math.min(move-low, high-move) < .01 ||
-        quote.price + low <= 0 || !Number.isFinite(quote.price + high)) return {observed30m, scenarioReason: "variation"};
-    if (!returns.every(value=>Number.isFinite(value*100))) return {observed30m, scenarioReason:"variation"};
+        price + low <= 0 || !Number.isFinite(price + high)) return null;
+    if (!returns.every(value=>Number.isFinite(value*100))) return null;
     const closes = recent.map(bar => bar.price);
-    return {observed30m, scenarioReason: null, estimate30m: {
+    return {
         horizonMinutes: 30, move, low, high,
         lowPercent: returns[0]*100, movePercent: returns[1]*100, highPercent: returns[2]*100,
         directionalAgreement: agreement, sampleBars: recent.length, observedMinutes: 30,
@@ -128,7 +143,44 @@ function intraday(quote, series, now) {
         windowChanges: anchors.map(bar => (last.price / bar.price - 1) * 100),
         recentLow: Math.min(...closes), recentHigh: Math.max(...closes),
         volatilityPercent: volatility * 100, shrink
-    }};
+    };
+}
+
+// A small, chronological comparison, never a fitting step. For each completed
+// half hour, the model sees only the preceding 31 closes. The outcome is read
+// *after* the base calculation. Skip interrupted hours and partial current bars.
+function reviewEarlierWindows(series, period, cutoff) {
+    const first = period.openAt / 1000 + (series.barEnd ? 60 : 0);
+    const completedEnds = Math.floor((cutoff - 60 - first) / 1800);
+    if (completedEnds < 2) return [];
+    const {timestamp} = series, prices = series.indicators.quote[0].close;
+    const points = new Map();
+    let latest = 0;
+    for (let i = Math.max(0,timestamp.length - 160); i < timestamp.length; i++) {
+        const time = number(timestamp[i]), price = number(prices[i]);
+        if (!positive(time) || time < first || time > cutoff - 60) continue;
+        if (time <= latest) return [];
+        latest = time;
+        if (time % 60 || !positive(price)) continue;
+        points.set(time,{price,time});
+    }
+    const rows = [];
+    for (let k = Math.max(2,completedEnds - 2); k <= completedEnds; k++) {
+        const end = first + k * 1800, start = end - 1800;
+        const past = Array.from({length:31},(_,i)=>points.get(start - 1800 + 60*i));
+        if (past.some(bar=>!bar)) continue;
+        const last = past[30];
+        const scale = Math.sqrt(past.slice(1).reduce((sum,bar,i)=>
+            sum + Math.log(bar.price / past[i].price) ** 2, 0));
+        const estimate = calculateCases(last.price,past,last,[5,15,30],[past[25],past[15],past[0]],scale);
+        if (!estimate) continue;
+        const outcome = Array.from({length:30},(_,i)=>points.get(start + 60*(i+1)));
+        if (outcome.some(bar=>!bar)) continue;
+        const actual = (outcome.at(-1).price / last.price - 1) * 100;
+        if (!Number.isFinite(actual) || actual <= -100) continue;
+        rows.push({startTime:isoTime(start), endTime:isoTime(end), base:estimate.movePercent, actual});
+    }
+    return rows;
 }
 
 function readQuote(symbol, series, now = Date.now()) {
@@ -144,6 +196,7 @@ function readQuote(symbol, series, now = Date.now()) {
     const low = number(meta.regularMarketDayLow), high = number(meta.regularMarketDayHigh);
     const quote = {
         symbol, name: SYMBOLS.get(symbol), price, previousPrice, priceChange, change,
+        ...(series.barEnd ? {priceBasis:"minute-close"} : {}),
         marketTime: isoTime(number(meta.regularMarketTime)),
         currency: typeof meta.currency === "string" && /^[A-Z]{3}$/.test(meta.currency) ? meta.currency : "Unknown",
         delayMinutes: Number.isFinite(delay) && delay >= 0 && delay <= 1440 ? delay : null,
@@ -180,7 +233,9 @@ function fromBatch(record) {
 }
 
 function createQuoteLoader(requestText, env) {
-    const configured = !!(env.MARKET_FEED_URL || env.MARKET_FEED_TOKEN || env.MARKET_FEED_NAME || env.MARKET_FEED_PUBLIC_URL);
+    const batch = !!(env.MARKET_FEED_URL || env.MARKET_FEED_TOKEN || env.MARKET_FEED_NAME || env.MARKET_FEED_PUBLIC_URL);
+    const alpaca = !!(env.ALPACA_DATA_KEY_ID || env.ALPACA_DATA_SECRET_KEY || env.ALPACA_SIP_DELAY_MINUTES);
+    const configured = batch || alpaca || !!env.MARKET_FEED_PROVIDER;
     const hosted = env.VERCEL || env.NETLIFY || env.NODE_ENV === "production";
     const allowExperimental = env.ALLOW_YAHOO_FINANCE === "true" ||
         (!hosted && env.ALLOW_YAHOO_FINANCE !== "false");
@@ -212,9 +267,26 @@ function createQuoteLoader(requestText, env) {
         if (!levels.length) throw interruption || new Error("Index levels unavailable");
         return {...yahoo, fetchedAt:new Date(Date.now()).toISOString(), indices:levels};
     }
+    const haltCheck = createHaltCheck(requestText,env,SYMBOLS);
     async function load() {
+        const includeHalts = env.MARKET_HALT_CHECK && MarketClock.session().isOpen;
+        const [data,extra] = await Promise.all([loadPrices(),
+            includeHalts && env.MARKET_HALT_CHECK !== "batch" ? haltCheck() : null]);
+        const checks = data.tradingChecks || [];
+        if (extra) checks.push(extra);
+        if (includeHalts && !checks.length) checks.push({via:"feed"});
+        if (checks.length) data.tradingChecks = checks;
+        return data;
+    }
+    async function loadPrices() {
         const signal = AbortSignal.timeout(8000);
-        let quotes, source, sourceUrl, interruption, indices;
+        let quotes, source, sourceUrl, interruption, indices, tradingChecks;
+        if (env.MARKET_FEED_PROVIDER === "alpaca" && !batch) {
+            return loadAlpaca(requestText,env,[...SYMBOLS.keys()],readQuote,signal);
+        }
+        if (alpaca || (env.MARKET_FEED_PROVIDER && env.MARKET_FEED_PROVIDER !== "batch")) {
+            throw new Error("Conflicting market feed settings");
+        }
         if (configured) {
             const url = httpsUrl(env.MARKET_FEED_URL);
             source = env.MARKET_FEED_NAME?.trim().slice(0, 80);
@@ -228,6 +300,7 @@ function createQuoteLoader(requestText, env) {
             const headers = env.MARKET_FEED_TOKEN ? {Authorization: "Bearer " + env.MARKET_FEED_TOKEN} : {};
             const payload = JSON.parse(await requestText(url, {signal, headers}));
             indices = indexLevels(payload);
+            if (payload?.tradingStatus !== undefined) tradingChecks = [batchStatus(payload.tradingStatus,SYMBOLS)];
             const found = new Map();
             for (const record of Array.isArray(payload?.quotes) ? payload.quotes : []) {
                 if (!SYMBOLS.has(record?.symbol) || found.has(record.symbol)) continue;
@@ -264,24 +337,27 @@ function createQuoteLoader(requestText, env) {
         }
         if (!quotes.length) throw interruption || new Error("Quotes unavailable");
         return {source, sourceUrl, expectedSymbols: SYMBOLS.size, fetchedAt: new Date(Date.now()).toISOString(),
-            quotes, ...(configured ? {indices} : {indexLookup:true})};
+            quotes, ...(tradingChecks ? {tradingChecks} : {}), ...(configured ? {indices} : {indexLookup:true})};
     }
     return {enabled: configured || allowExperimental, load, loadIndices:!configured && allowExperimental ? loadIndices : null};
 }
 
 function quoteResponse(data, now = Date.now()) {
     const session = MarketClock.session(now);
-    return {...data, session, quotes: data.quotes.map(quote => {
+    const checks = MarketClock.tradingChecks(data,now,session);
+    return {...data, session, quotes: data.quotes.map(raw => {
+        const quote = MarketClock.checkTrading(raw,checks);
         // Never let a future print age into the current session while cached.
         if (quote.scenarioReason === "future" || epoch(quote.marketTime) > epoch(data.fetchedAt)) {
-            return {...quote, status:"future", observed30m:null, historyReason:"future", estimate30m:null, scenarioReason:"future"};
+            return {...quote, status:"future", partial30m:null, observed30m:null, historyReason:"future", estimate30m:null, scenarioReason:"future"};
         }
         const reason = MarketClock.scenarioBlock(quote, now, session);
         const status = MarketClock.quoteState(quote, now, session);
         const observed30m = MarketClock.validObservation(quote,now,session,data.fetchedAt) ? quote.observed30m : null;
+        const partial30m = MarketClock.validPartial(quote,now,session,data.fetchedAt) ? quote.partial30m : null;
         const historyReason = MarketClock.observationReason(quote,status,observed30m);
-        if (reason) return {...quote, status, observed30m, historyReason, estimate30m:null, scenarioReason:reason};
-        return {...quote, status, observed30m, historyReason};
+        if (reason) return {...quote, status, observed30m, partial30m, historyReason, estimate30m:null, scenarioReason:reason};
+        return {...quote, status, observed30m, partial30m, historyReason};
     })};
 }
 module.exports = {createQuoteLoader, readQuote, quoteResponse, SYMBOLS};

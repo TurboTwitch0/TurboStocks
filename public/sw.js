@@ -1,4 +1,4 @@
-const CACHE = 'turbo-shell-market-desk-v3';
+const CACHE = 'turbo-shell-market-desk-v4';
 const SHELL = ['/market-clock.js','/market-context.js','/briefing.js','/icons/ui.svg', '/icons/skyline.svg', '/vendor/companies.svg', '/vendor/dm-sans.woff2', '/workspace-store.js', '/bootstrap.js', '/', '/styles.css', '/app.js', '/study-journal.js', '/study-chart.js', '/trade-history.js', '/ui.js', '/paper-engine.js', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/turbo-mark.svg', '/vendor/lightweight-charts.js', '/vendor/virtual-core.js'];
 self.addEventListener('install', event => {event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));});
 self.addEventListener('activate', event => {

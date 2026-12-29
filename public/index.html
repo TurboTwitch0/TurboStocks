@@ -8,7 +8,15 @@
 
     <link rel="preload" as="font" href="/vendor/dm-sans.woff2" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="/styles.css">
+    <!-- Fetch the startup chain together. Bootstrap still executes it in
+         order after browser storage has settled. -->
+    <link rel="preload" as="script" href="/workspace-store.js">
+    <link rel="preload" as="script" href="/bootstrap.js">
+    <link rel="preload" as="script" href="/paper-engine.js">
+    <link rel="preload" as="script" href="/study-chart.js">
     <link rel="preload" as="script" href="/app.js">
+    <link rel="preload" as="script" href="/study-journal.js">
+    <link rel="preload" as="script" href="/ui.js">
     <link rel="preload" as="script" href="/market-clock.js">
     <link rel="preload" as="script" href="/market-context.js">
     <link rel="preload" as="script" href="/briefing.js">
@@ -404,13 +412,13 @@
             </label>
         </div>
         <div id="trendingList"></div>
-        <p class="small">Select a company to study it in Markets. Day change compares the quote to its prior close. Each 30-minute chart shows observed changes on its own scale. Quotes refresh every minute while visible. Paper trades use separate sample prices.</p>
+        <p class="small">Select a company to study it in Markets. Day change compares the quote to its prior close. The 30-minute charts share a percentage scale. Quotes refresh every minute while visible. Paper trades use separate sample prices.</p>
     </section>
     <div class="subheading"><h2>Market tools</h2><span class="small">External data from TradingView may be delayed.</span></div>
     <div class="widget-grid trending-widgets">
         <div class="card">
             <div class="card-title">
-                <h3>Market quotes</h3>
+                <h3 id="providerQuotesTitle" tabindex="-1">Market quotes</h3>
                 <button type="button" aria-label="Q&amp;A about market movers" onclick="askNova('Explain how to study market movers without chasing price.')">Q&A</button>
             </div>
             <div id="moversWidget" class="tv-widget"></div>
@@ -1180,7 +1188,7 @@
                 <li><a href="https://webllm.mlc.ai/" target="_blank" rel="noopener noreferrer">WebLLM</a> runs the local model runtime; <a href="https://huggingface.co/mlc-ai/Qwen2.5-0.5B-Instruct-q4f16_1-MLC" target="_blank" rel="noopener noreferrer">Qwen2.5 model files</a> are provided separately under their published terms.</li>
                 <li>DM Sans is served locally under the <a href="/vendor/dm-sans.LICENSE.txt">SIL Open Font License</a>.</li>
                 <li>Company symbols from <a href="https://simpleicons.org/" target="_blank" rel="noopener noreferrer">Simple Icons</a> (<a href="/vendor/simple-icons.LICENSE.txt">CC0</a>). Trademarks belong to the respective companies.</li>
-                <li>Regular session hours follow the <a href="https://www.nasdaq.com/market-activity/stock-market-holiday-schedule" target="_blank" rel="noopener noreferrer">Nasdaq</a> and <a href="https://www.nyse.com/trade/hours-calendars" target="_blank" rel="noopener noreferrer">NYSE</a> calendars. This schedule cannot detect unscheduled closures or trading halts.</li>
+                <li>Regular session hours follow the <a href="https://www.nasdaq.com/market-activity/stock-market-holiday-schedule" target="_blank" rel="noopener noreferrer">Nasdaq</a> and <a href="https://www.nyse.com/trade/hours-calendars" target="_blank" rel="noopener noreferrer">NYSE</a> calendars. See the <a href="https://ir.theice.com/press/news-details/2026/NYSE-Group-Announces-2027-2028-and-2029-Holiday-and-Early-Closings-Calendar/default.aspx" target="_blank" rel="noopener noreferrer">NYSE Group calendar through 2029</a> and check <a href="https://www.nasdaqtrader.com/trader.aspx?id=TradeHalts" target="_blank" rel="noopener noreferrer">Nasdaq Trader</a> for interruptions.</li>
                 <li>News, discussion posts, logos, and other external materials remain the property of their publishers or owners.</li>
             </ul>
         </article>
@@ -1388,6 +1396,12 @@
                         <summary>Compare US indexes</summary>
                         <div id="indexLevels" role="status"></div>
                     </details>
+                    <details id="briefProvider" hidden>
+                        <summary>Stocks &amp; sectors on TradingView</summary>
+                        <p class="small">Compare the 12 tracked stocks with 11 US sector ETFs. Each fund trades at its own share price. Prices may be delayed. Check timing on TradingView. These figures are separate from the rankings and scenarios.</p>
+                        <div id="briefQuoteWidget" class="tv-widget"></div>
+                        <p class="small widget-note"><a href="https://www.tradingview.com/markets/stocks-usa/" target="_blank" rel="noopener noreferrer">US markets by TradingView <svg class="icon" aria-hidden="true"><use href="/icons/ui.svg#external"></use></svg></a></p>
+                    </details>
                 </div>
                 <div id="dailyBriefExcluded"></div>
             </section>
@@ -1421,7 +1435,7 @@
                 <details class="brief-explainer">
                     <summary>How to read this snapshot</summary>
                     <p class="small">Breadth counts each comparable company in the selected list once. All tracked covers the companies in Markets and leans toward technology. My watchlist uses your saved symbols. Events and general headlines cover the wider market in both views. The median is the middle percentage change. Gainers and losers are ranked by percentage change from the previous close.</p>
-                    <p class="small">During regular hours we compare quotes up to five minutes old plus any reported delay. Outside those hours we show historical prices recorded near the last regular close. Stale and undated quotes are excluded. The 30-minute chart shows observed changes since the first minute, with breaks where a reading is missing. Each chart uses its own scale. Dates and times use US Eastern time.</p>
+                    <p class="small">During regular hours we compare quotes up to five minutes old plus any reported delay. Outside those hours we show historical prices recorded near the last regular close. Stale and undated quotes and reported pauses are excluded. The schedule alone cannot detect a halt. Check exchange notices for changes. The 30-minute chart shows observed changes since the first minute, with breaks where a reading is missing. Each chart uses its own scale. Dates and times use US Eastern time.</p>
                     <p class="small">General headlines favor US market coverage and a mix of publishers. Related reports match the ticker or company name in the headline. Stories can include opinions. Check the reporting and issuer disclosures for evidence. Event schedules can change.</p>
                 </details>
                 <p id="dailyBriefSources" class="small"></p>

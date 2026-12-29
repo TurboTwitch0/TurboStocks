@@ -159,6 +159,33 @@
             article.time < open ? "before" : "during"}));
     }
 
+    // Match the currency formatter's decimal rounding even for sub-cent trades.
+    // Subtract the two displayed prices. Percentage calculations retain full precision.
+    const cents = new Intl.NumberFormat("en-US",{useGrouping:false,minimumFractionDigits:2,maximumFractionDigits:2});
+    function dollarDifference(end, start) {
+        return Number((Number(cents.format(end)) - Number(cents.format(start))).toFixed(2));
+    }
+    function earlierReview(quote) {
+        const rows = quote.estimate30m?.review;
+        const cutoff = Math.min(clock.timestamp(quote.marketTime),clock.timestamp(quote.estimate30m?.lastBarTime));
+        if (!Number.isFinite(cutoff) || !Array.isArray(rows) || rows.length < 1 || rows.length > 3) return null;
+        const session = clock.session(cutoff);
+        if (!session.isOpen) return null;
+        let earliest = session.openAt + 1800000;
+        const windows = [];
+        let error = 0, flat = 0;
+        for (const item of rows) {
+            const start = clock.timestamp(item?.startTime), end = clock.timestamp(item?.endTime);
+            if (!Number.isFinite(start) || start % 60000 || start < earliest || end - start !== 1800000 ||
+                end > cutoff - 60000 || !Number.isFinite(item.base) || !Number.isFinite(item.actual) ||
+                item.base <= -100 || item.actual <= -100) return null;
+            windows.push({start,end,base:item.base,actual:item.actual});
+            error += Math.abs(item.base - item.actual);
+            flat += Math.abs(item.actual);
+            earliest = end;
+        }
+        return Number.isFinite(error + flat) ? {windows,meanError:error / rows.length, flatError:flat / rows.length} : null;
+    }
     function validEstimate(estimate, quote) {
         const {price,observed30m} = quote;
         if (estimate?.horizonMinutes !== 30 || estimate.observedMinutes !== 30 ||
@@ -230,6 +257,7 @@
         const session = clock.session(now);
         const bySymbol = new Map();
         const received = clock.timestamp(data?.fetchedAt);
+        const checks = clock.tradingChecks(data,now,session);
         for (const raw of Array.isArray(data?.quotes) ? data.quotes : []) {
             if (typeof raw?.symbol !== "string" || !Object.hasOwn(companies,raw.symbol) ||
                 (scope && !scope.has(raw.symbol)) ||
@@ -241,11 +269,12 @@
             if (raw.status === "future" || raw.scenarioReason === "future" || Date.parse(marketTime) > received) continue;
             const previous = bySymbol.get(raw.symbol);
             if (previous && !(Date.parse(marketTime) > (Date.parse(previous.marketTime) || 0))) continue;
-            const quote = {...raw, priceChange, change, marketTime, name:text(raw.name,raw.symbol),
+            const quote = {...clock.checkTrading(raw,checks), priceChange, change, marketTime, name:text(raw.name,raw.symbol),
                 delayMinutes:Number.isFinite(raw.delayMinutes) && raw.delayMinutes >= 0 && raw.delayMinutes <= 1440 ? raw.delayMinutes : null};
             quote.status = clock.quoteState(quote,now,session);
             if (quote.status === "future") continue;
             if (!clock.validObservation(quote,now,session,data?.fetchedAt)) quote.observed30m = null;
+            if (!clock.validPartial(raw,now,session,data?.fetchedAt)) quote.partial30m = null;
             quote.historyReason = clock.observationReason(raw,quote.status,quote.observed30m);
             const block = clock.scenarioBlock(quote,now,session);
             if (block || !validEstimate(raw.estimate30m, quote)) {
@@ -256,7 +285,7 @@
         }
         const all = Array.from(bySymbol.values());
         // Never rank a stale or undated print next to an in-session or last-close quote.
-        const excluded = all.filter(q => q.status === "unknown" || q.status === "stale");
+        const excluded = all.filter(q => !["recent","delayed","historical"].includes(q.status));
         const ranked = all.filter(q => !excluded.includes(q)).sort((a,b) => b.change - a.change || a.symbol.localeCompare(b.symbol));
         const up = ranked.filter(q => q.change > 0);
         const down = ranked.filter(q => q.change < 0).reverse();
@@ -266,7 +295,7 @@
         const median = !ranked.length ? null : ranked.length % 2 ? ranked[mid].change :
             ranked[mid-1].change / 2 + ranked[mid].change / 2;
         return {
-            session, all, ranked, excluded, median, flat, up:up.length, down:down.length,
+            session, checks, all, ranked, excluded, median, flat, up:up.length, down:down.length,
             gainers:up.slice(0,3), losers:down.slice(0,3),
             firstTime:times.length ? Math.min(...times) : null,
             lastTime:times.length ? Math.max(...times) : null,
@@ -350,8 +379,9 @@
     // The calendar supplies scheduled times only. Never infer the moment
     // information became public, a result, or a price reaction from a date.
     function eventsDuringObservation(quote) {
-        const start = clock.timestamp(quote.observed30m?.startTime);
-        const end = Math.min(clock.timestamp(quote.observed30m?.endTime),clock.timestamp(quote.marketTime));
+        const trace = quote.observed30m || quote.partial30m;
+        const start = clock.timestamp(trace?.startTime);
+        const end = Math.min(clock.timestamp(trace?.endTime),clock.timestamp(quote.marketTime));
         if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || end-start >= 31*60000) return [];
         return clock.upcoming(start-1,Infinity).filter(event=>event.time !== null &&
             event.time <= end && (!event.symbol || event.symbol === quote.symbol)).map(event=>({
@@ -364,5 +394,5 @@
         return clock.upcoming(start,Infinity).filter(event=>event.time !== null &&
             event.time <= start + 30*60000 && (!event.symbol || event.symbol === quote.symbol));
     }
-    return {indexNames, indexLevels, articles, marketHeadlines, recapReports, readingPrompt, snapshot, issuer, filings, link, traceGeometry, trendOrder, intradayBreadth, oppositeMove, relativeChange, eventsDuringObservation, eventsDuringOutlook};
+    return {dollarDifference, earlierReview, indexNames, indexLevels, articles, marketHeadlines, recapReports, readingPrompt, snapshot, issuer, filings, link, traceGeometry, trendOrder, intradayBreadth, oppositeMove, relativeChange, eventsDuringObservation, eventsDuringOutlook};
 });

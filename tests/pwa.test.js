@@ -31,7 +31,7 @@ test('offline shell requests with query parameters use the current release cache
   assert.equal((await response).offline,true);
  }
  assert.deepEqual(lookups,['/','/app.js','/styles.css']);
- assert.ok(opened.every(name=>name==='turbo-shell-market-desk-v3'));
+ assert.ok(opened.every(name=>name==='turbo-shell-market-desk-v4'));
 });
 test('successful query-string shell refreshes replace the canonical offline copy while HTTP failures preserve it', async () => {
  const handlers={},stored=new Map(),fetched=[],written=[];
@@ -84,12 +84,12 @@ test("activation adopts the first page after clearing only obsolete Turbo Stocks
     const handlers={},events=[];
     const context=vm.createContext({URL,Promise,self:{addEventListener:(name,handler)=>{handlers[name]=handler;},
         clients:{claim:async()=>events.push("claimed")}},caches:{
-        keys:async()=>["turbo-shell-market-desk-v2","turbo-shell-market-desk-v3","other-site"],
+        keys:async()=>["turbo-shell-market-desk-v3","turbo-shell-market-desk-v4","other-site"],
         delete:async name=>events.push("removed "+name)
     }});
     vm.runInContext(fs.readFileSync("public/sw.js","utf8"),context);
     let pending;
     handlers.activate({waitUntil:value=>pending=value});
     await pending;
-    assert.deepEqual(events,["removed turbo-shell-market-desk-v2","claimed"]);
+    assert.deepEqual(events,["removed turbo-shell-market-desk-v3","claimed"]);
 });

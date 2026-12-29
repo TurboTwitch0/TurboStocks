@@ -12,20 +12,24 @@
     const sources = {
         nasdaq: "https://www.nasdaq.com/market-activity/stock-market-holiday-schedule",
         nyse: "https://www.nyse.com/trade/hours-calendars",
+        halts: "https://www.nasdaqtrader.com/trader.aspx?id=TradeHalts",
         fed: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
         bls: "https://www.bls.gov/schedule/"
     };
-    // Nasdaq 2026–27 and NYSE 2027–28 calendars, checked December 27, 2026.
+    // Nasdaq 2026–27 and NYSE 2027–29 calendars, checked December 29, 2026.
+    // July 4 in 2028 and 2029 follows the dated ICE release linked in MARKET-DATA.md.
     // Jan 1, 2028 falls on a Saturday with no Friday observance.
     const holidays = {
         2025: "01-01 01-09 01-20 02-17 04-18 05-26 06-19 07-04 09-01 11-27 12-25",
         2026: "01-01 01-19 02-16 04-03 05-25 06-19 07-03 09-07 11-26 12-25",
         2027: "01-01 01-18 02-15 03-26 05-31 06-18 07-05 09-06 11-25 12-24",
-        2028: "01-17 02-21 04-14 05-29 06-19 07-04 09-04 11-23 12-25"
+        2028: "01-17 02-21 04-14 05-29 06-19 07-04 09-04 11-23 12-25",
+        2029: "01-01 01-15 02-19 03-30 05-28 06-19 07-04 09-03 11-22 12-25"
     };
     const shortSessions = new Set([
         "2025-07-03", "2025-11-28", "2025-12-24", "2026-11-27", "2026-12-24",
-        "2027-11-26", "2028-07-03", "2028-11-24"
+        "2027-11-26", "2028-07-03", "2028-11-24",
+        "2029-07-03", "2029-11-23", "2029-12-24"
     ]);
     const formatter = new Intl.DateTimeFormat("en-US", {
         timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit",
@@ -35,7 +39,7 @@
         const p = Object.fromEntries(formatter.formatToParts(ms).map(part => [part.type, part.value]));
         return { date: p.year + "-" + p.month + "-" + p.day, minutes: +p.hour * 60 + +p.minute };
     }
-    // All scheduled times here fall after 08:00 ET. Noon UTC is past either DST transition.
+    // Exchange weekdays never contain a DST transition. Sunday events use times after 08:00 ET.
     function easternTime(date, minutes) {
         const noon = Date.parse(date + "T12:00:00Z");
         return noon + (minutes - local(noon).minutes) * minute;
@@ -86,6 +90,28 @@
         return Date.parse(value);
     }
 
+    // Supplemental reports can only restrict a scheduled session. Keep a
+    // previously reported pause blocked until a fresh batch supersedes it.
+    function tradingChecks(data,now,market) {
+        if (!market.isOpen || !Array.isArray(data?.tradingChecks)) return [];
+        return data.tradingChecks.map(check=>{
+            const at = timestamp(check?.asOf);
+            const valid = at >= now - 3*minute && at <= now &&
+                ["open","scheduled","halted","closed"].includes(check?.market) &&
+                Array.isArray(check?.halted) && Array.isArray(check?.recovering);
+            return {via:check?.via, at, valid, market:check?.market,
+                halted:Array.isArray(check?.halted) ? check.halted : [],
+                recovering:Array.isArray(check?.recovering) ? check.recovering : []};
+        });
+    }
+    function checkTrading(quote,checks) {
+        const block = checks.some(check=>check.market === "closed") ? "market-closed" :
+            checks.some(check=>check.market === "halted" || check.halted.includes(quote.symbol)) ? "halted" :
+            checks.some(check=>!check.valid) ? "halt-check" :
+            checks.some(check=>check.recovering.includes(quote.symbol)) ? "recovering" : null;
+        return block || quote.tradingBlock ? {...quote,tradingBlock:block} : quote;
+    }
+
     function quoteState(quote, now = Date.now(), market = session(now)) {
         const time = timestamp(quote.marketTime);
         if (!Number.isFinite(time)) return "unknown";
@@ -96,6 +122,7 @@
             const offset = market.lastCloseAt === null ? Infinity : time - market.lastCloseAt;
             return offset >= -5 * minute && offset <= minute ? "historical" : "stale";
         }
+        if (quote.tradingBlock === "halted" || quote.tradingBlock === "market-closed") return quote.tradingBlock;
         if (time < market.openAt) return "stale";
         const delay = Number.isFinite(quote.delayMinutes) && quote.delayMinutes > 0 ? quote.delayMinutes : 0;
         if (now - time > (delay + 5) * minute) return "stale";
@@ -118,15 +145,24 @@
         };
     }
     function validObservation(quote, now, market, fetchedAt) {
-        const trace = quote.observed30m;
+        return validTrace(quote,quote.observed30m,now,market,fetchedAt,false);
+    }
+    function validPartial(quote,now,market,fetchedAt) {
+        return !quote.observed30m && quote.historyReason === "gaps" &&
+            validTrace(quote,quote.partial30m,now,market,fetchedAt,true);
+    }
+    function validTrace(quote,trace,now,market,fetchedAt,partial) {
         const values = trace?.changes;
         if (!Array.isArray(values) || values.length !== 31 || values[0] !== 0) return false;
         let missing = 0;
         for (let i = 1; i <= 30; i++) {
             if (values[i] === null) {
-                if (i === 15 || i === 25 || i === 30 || values[i-1] === null || ++missing > 2) return false;
+                missing++;
+                if (i === 30 || missing > 15) return false;
+                if (!partial && (i === 15 || i === 25 || values[i-1] === null || missing > 2)) return false;
             } else if (!Number.isFinite(values[i]) || values[i] <= -100) return false;
         }
+        if (partial && !missing) return false;
         const start = timestamp(trace.startTime), end = timestamp(trace.endTime);
         const period = observationPeriod(quote,now,market);
         return !!period && start >= period.openAt && end >= period.earliest && end <= period.latest &&
@@ -138,7 +174,7 @@
     // rule that blocks forward-looking illustrations.
     function observationReason(quote,status,observed30m) {
         if (observed30m) return null;
-        if (["stale","future","unknown"].includes(status)) return status;
+        if (["stale","future","unknown","halted","market-closed"].includes(status)) return status;
         if (quote.observed30m) return "history-invalid";
         return typeof quote.historyReason === "string" ? quote.historyReason : "missing";
     }
@@ -147,10 +183,11 @@
     function scenarioBlock(quote, now = Date.now(), market = session(now)) {
         if (market.phase === "unknown") return "calendar";
         if (!market.isOpen) return "closed";
+        if (quote.tradingBlock) return quote.tradingBlock;
         if (market.closeAt - now < 30 * minute) return "near-close";
         const state = quoteState(quote, now, market);
         if (state !== "recent") return state;
-        if (timestamp(quote.marketTime) - market.openAt < 30 * minute) return "opening";
+        if (timestamp(quote.marketTime) - market.openAt < (quote.priceBasis === "minute-close" ? 31 : 30) * minute) return "opening";
         if (quote.currency !== "USD") return "currency";
         const bar = timestamp(quote.estimate30m?.lastBarTime);
         if (quote.estimate30m && (!Number.isFinite(bar) || bar < market.openAt || bar > now ||
@@ -281,5 +318,5 @@
             return result;
         }).join("\r\n") + "\r\n";
     }
-    return {zone, sources, timestamp, session, quoteState, observationPeriod, validObservation, observationReason, scenarioBlock, upcoming, companyEvent, calendarFile, easternTime, local};
+    return {zone, sources, timestamp, session, tradingChecks, checkTrading, quoteState, observationPeriod, validObservation, validPartial, observationReason, scenarioBlock, upcoming, companyEvent, calendarFile, easternTime, local};
 });

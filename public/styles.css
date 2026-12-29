@@ -475,6 +475,15 @@ body.dialog-open,body:has(#paperReview[open],#paperSwitch[open]) { overflow: cli
 #moverNews { color: var(--muted); font-size: 13px; margin-top: 7px; }
 #moverNews .news-item { padding: 0; }
 #moverNews .report-timing + .news-item { padding-top: 12px; }
+.case-review { font-size:13px; }
+.case-review table { width:100%; font-variant-numeric:tabular-nums; margin:12px 0; border-collapse:collapse; font-size:13px; }
+.case-review caption { color:var(--muted); text-align:left; font-size:12px; margin-bottom:6px; }
+.case-review :is(th,td) { text-align:right; padding:6px 0; border-bottom:1px solid var(--border); }
+.case-review th:first-child { text-align:left; }
+.case-review td { padding-left:5px; }
+.case-review dl { display:flex; gap:26px; margin:8px 0 12px; }
+.case-review dt { color:var(--muted); }
+.case-review dd { margin:0; font-size:18px; font-weight:650; }
 .mover-outlook { background: var(--input); padding: 15px; border-radius: 10px; }
 .mover-outlook > p,.estimate-method,.scenario-grid p { font-size: 13px; }
 .scenario-grid { display: grid; gap: 13px; grid-template-columns: repeat(3,minmax(0,1fr)); margin-block: 14px; }
@@ -483,9 +492,9 @@ body.dialog-open,body:has(#paperReview[open],#paperSwitch[open]) { overflow: cli
 .scenario-grid b { font-size: 12px; }
 .scenario-grid p { margin-top: 6px; color: var(--muted); }
 .mover-outlook .window-risk { color:var(--gold); padding-block:8px; }
-.estimate-method { margin-top:12px; border-top: 1px solid var(--border); }
-.estimate-method summary { padding-bottom: 0; color: var(--accent); }
-.estimate-method[open] summary { padding-bottom: 7px; }
+.case-review,.estimate-method { margin-top:12px; border-top: 1px solid var(--border); }
+.case-review summary,.estimate-method summary { padding-bottom: 0; color: var(--accent); }
+.case-review[open] summary,.estimate-method[open] summary { padding-bottom: 7px; }
 .brief-footer { border-top: 1px solid var(--border); padding-top: 7px; }
 .brief-footer button { margin-top: 12px; }
 .brief-explainer { margin-bottom:12px; }

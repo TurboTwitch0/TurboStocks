@@ -1717,6 +1717,42 @@ function loadTradingViewWidgets(force = false) {
 }
 
 
+// Send only the fixed universe, never a personal watchlist or holding.
+function trackedQuoteWidget(withSectors = false) {
+    const symbols = Object.values(stocks).map(stock=>({name:stock.exchange+":"+stock.symbol,displayName:stock.name}));
+    const symbolsGroups = [{name:"Tracked companies",symbols}];
+    if (withSectors) {
+        const funds = {
+            XLK:"Technology", XLV:"Health care", XLF:"Financials", XLY:"Consumer discretionary",
+            XLC:"Communication services", XLI:"Industrials", XLP:"Consumer staples", XLE:"Energy",
+            XLU:"Utilities", XLRE:"Real estate", XLB:"Materials"
+        };
+        symbolsGroups.push({name:"Sector ETFs",symbols:Object.entries(funds).map(([symbol,name])=>({
+            name:"AMEX:" + symbol, displayName:symbol + " · " + name
+        }))});
+    }
+    // The wide quotes table pins a 210px name column. Use the provider’s
+    // compact list on phones so a reader can see the complete price.
+    if (window.matchMedia?.("(max-width: 540px)").matches) {
+        const tabs = symbolsGroups.map(({symbols},index)=>({
+            title:index ? "Sector ETFs" : "Stocks",
+            symbols:symbols.map(({name,displayName})=>({s:name,d:index ? displayName.split(" · ")[1] : displayName}))
+        }));
+        return {widget:"market-overview",tabs,showChart:false,showSymbolLogo:false};
+    }
+    return {widget:"market-quotes",symbolsGroups};
+}
+
+function toggleBriefProvider(show) {
+    const container = $("briefQuoteWidget");
+    if (show) {
+        if (!container.firstChild) makeTVWidget(container.id,trackedQuoteWidget(true),true);
+    } else {
+        widgetRequests.get(container.id)?.();
+        container.replaceChildren();
+    }
+}
+
 function loadTrendingWidgets(force = false) {
 
     const shouldReloadWidgets =
@@ -1727,13 +1763,7 @@ function loadTrendingWidgets(force = false) {
         const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         $("calendarZone").textContent = zone ? "(" + zone.replaceAll("_"," ") + ")" : "";
 
-        makeTVWidget(
-            "moversWidget",
-            {
-                widget: "market-quotes",
-                symbolsGroups: [{name:"Tracked companies",symbols:Object.values(stocks).map(stock=>({name:stock.exchange+":"+stock.symbol,displayName:stock.name}))}]
-            }
-        );
+        makeTVWidget("moversWidget",trackedQuoteWidget());
 
         makeTVWidget(
             "calendarWidget",

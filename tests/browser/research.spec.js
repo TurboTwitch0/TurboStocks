@@ -356,6 +356,10 @@ test("a calendar marker points to a specific observed minute and leaves a missin
     await expect(slider).toBeFocused();
     await expect(slider).toHaveValue("17");
     await expect(slider).toHaveAttribute("aria-valuetext",/No observation.*Scheduled.*Texas manufacturing/);
+    // WebKit can send a passive pointermove after the focused chart scrolls
+    // into view. The selected release must stay put until the user acts.
+    await slider.dispatchEvent("pointermove",{pointerType:"mouse",buttons:0,clientX:50});
+    await expect(slider).toHaveValue("17");
     await expect(chart.locator(".trace-cursor i")).toBeHidden();
     await page.keyboard.press("ArrowRight");
     await expect(slider).not.toHaveAttribute("aria-valuetext",/Scheduled/);
