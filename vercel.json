@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "express",
+  "git": {
+    "deploymentEnabled": {
+      "codex/turbostocks-home-skyline": false
+    }
+  },
   "functions": {
     "index.js": {
       "maxDuration": 30

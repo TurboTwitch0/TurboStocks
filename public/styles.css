@@ -2549,3 +2549,84 @@ body.light .showcase-float { border-color:rgba(95,125,178,.38); background:linea
   .hero-step,.feature { transition:none!important; transform:none!important; }
 }
 
+
+/* Show the waterfront across Home, with all four learning shortcuts below it. */
+body:has(#home-page.active) { overflow-x:clip; background:var(--bg); }
+main:has(#home-page.active),#home-page { padding-top:0; }
+#home-page .hero { display:block; margin:0; padding:0 0 24px; min-height:0; }
+.hero > div:first-child {
+    position:relative; isolation:isolate;
+    padding:clamp(44px,4.4vw,86px) 0 clamp(48px,5.25vw,102px);
+    color:#fff; --accent2:#90caff; --green:#64e5c6; --muted:#d5e4f6;
+}
+.hero > div:first-child::before {
+    content:""; position:absolute; z-index:-1; pointer-events:none;
+    inset:0 auto -48px 50%; width:100vw; transform:translateX(-50%);
+    background:
+      linear-gradient(to top,var(--bg),transparent 18%),
+      linear-gradient(90deg,#061326fa 3%,#061326f0 27%,#061326cf 40%,#06132682 53%,#06132620 65%,transparent 75%),
+      url("/images/manhattan-night.webp") center 54% / cover no-repeat #061326;
+}
+.hero h1 { max-width:17ch; font-size:clamp(49px,5.05vw,80px); margin:18px 0; }
+.hero > div:first-child > p:not(.hero-trust-note):not(.hero-principle) { max-width:min(42ch,46vw); text-wrap:pretty; }
+.hero-actions .primary { background:#3065d5; }
+.hero-actions .secondary { background:#081b32db; color:#f2f7ff; border-color:#7d95b4; }
+.hero p.hero-trust-note,.hero p.hero-principle { margin-inline:0; color:#cdddf1; }
+.hero .hero-workflow-preview {
+    position:relative; padding:0; border:0; box-shadow:none; background:none; perspective:none;
+}
+.hero-workflow-preview .showcase-stage,.workflow-preview-head,
+.hero-workflow-preview .workflow-preview-intro,.workflow-preview-foot { display:none; }
+.hero-workflow-preview h2 {
+    position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);
+}
+.hero-workflow-steps { grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; }
+.hero .hero-step { padding:15px 16px; background:var(--panel); }
+.hero .hero-step-copy strong { font-size:16px; }
+.hero .hero-step-copy small { font-size:12px; }
+/* A closed tutor should only intercept clicks on its button. */
+.mini-tutor:has(> .mini-tutor-panel[hidden]) { width:max-content; }
+.mini-tutor .mini-tutor-launcher {
+    min-width:0; min-height:44px; padding-inline:15px; font-size:14px;
+    background:#102137; color:#e2efff; border:1px solid #6385b3; border-radius:24px;
+}
+@media(max-width:1050px) {
+    .hero-workflow-steps { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .hero > div:first-child::before { background-position:center,center,15% center; }
+    .hero > div:first-child > p:not(.hero-trust-note):not(.hero-principle) { max-width:min(39ch,48vw); }
+}
+@media(min-width:761px) and (max-width:935px) {
+    .hero h1 { max-width:14ch; }
+}
+@media(max-width:760px) {
+    .hero h1 { font-size:clamp(33px,10vw,54px); max-width:14ch; margin:14px 0; }
+    .hero > div:first-child { padding:24px 0 28px; }
+    .hero > div:first-child::before { inset-block:0; background:linear-gradient(#061326 80%,var(--bg)); }
+    .hero > div:first-child::after {
+        content:""; pointer-events:none; align-self:center; width:100vw; height:clamp(156px,45vw,256px);
+        order:1; margin-block:-5px -18px; z-index:-1;
+        background:
+            linear-gradient(#061326,transparent 26%,transparent 67%,#061326),
+            url("/images/manhattan-night.webp") center 52% / cover no-repeat;
+    }
+    .hero > div:first-child > p,.hero-actions { order:2; }
+    .hero > div:first-child > p:not(.hero-trust-note):not(.hero-principle) { max-width:46ch; margin-top:12px; }
+    .hero p.hero-trust-note { margin-top:14px; }
+    .hero .hero-actions { width:100%; margin-top:16px; }
+    .hero p.hero-principle { margin-top:6px; }
+    .hero .hero-step { padding:12px; }
+
+    /* Dock the tutor next to navigation so it can't cover the market update. */
+    body:not(.keyboard-open):has(.mini-tutor-panel[hidden]) .bottom-nav { padding-right:76px; }
+    body:not(.keyboard-open) .mini-tutor:has(> .mini-tutor-panel[hidden]) {
+        right:8px; bottom:calc(9px + env(safe-area-inset-bottom));
+    }
+    body .mini-tutor .mini-tutor-launcher[aria-expanded="false"] {
+        min-width:0; width:62px; min-height:44px; padding:4px; border-radius:12px; font-size:13px;
+    }
+}
+@media(max-width:560px) {
+    .hero .hero-actions { display:grid; grid-template-columns:1fr; }
+    .hero .hero-actions button { width:100%; }
+    .hero-workflow-steps { grid-template-columns:minmax(0,1fr); }
+}
