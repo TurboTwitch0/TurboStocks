@@ -9,7 +9,7 @@ test('service worker caches shell only, bypasses APIs and external requests',asy
  vm.runInContext(fs.readFileSync('public/sw.js','utf8'),context);
  let pending;handlers.install({waitUntil:promise=>pending=promise});await pending;
  assert.ok(added.includes('/'));assert.ok(added.includes('/icons/turbo-mark.svg'));assert.ok(added.includes('/study-journal.js'));assert.ok(!added.some(path=>path.startsWith('/api')));
- for (const asset of ['/study-chart.js','/trade-history.js','/vendor/lightweight-charts.js','/vendor/virtual-core.js']) {
+ for (const asset of ['/study-chart.js','/trade-history.js','/vendor/lightweight-charts.js','/vendor/virtual-core.js','/images/manhattan-night.webp','/images/manhattan-dawn.webp','/images/manhattan-day.webp']) {
   assert.ok(added.includes(asset),asset+' should be available offline after installation');
   assert.ok(fs.existsSync('public'+asset),asset+' must ship in the release');
  }
@@ -31,7 +31,7 @@ test('offline shell requests with query parameters use the current release cache
   assert.equal((await response).offline,true);
  }
  assert.deepEqual(lookups,['/','/app.js','/styles.css']);
- assert.ok(opened.every(name=>name==='turbo-shell-market-desk-v4'));
+ assert.ok(opened.every(name=>name==='turbo-shell-market-desk-v5'));
 });
 test('successful query-string shell refreshes replace the canonical offline copy while HTTP failures preserve it', async () => {
  const handlers={},stored=new Map(),fetched=[],written=[];
@@ -84,12 +84,12 @@ test("activation adopts the first page after clearing only obsolete Turbo Stocks
     const handlers={},events=[];
     const context=vm.createContext({URL,Promise,self:{addEventListener:(name,handler)=>{handlers[name]=handler;},
         clients:{claim:async()=>events.push("claimed")}},caches:{
-        keys:async()=>["turbo-shell-market-desk-v3","turbo-shell-market-desk-v4","other-site"],
+        keys:async()=>["turbo-shell-market-desk-v4","turbo-shell-market-desk-v5","other-site"],
         delete:async name=>events.push("removed "+name)
     }});
     vm.runInContext(fs.readFileSync("public/sw.js","utf8"),context);
     let pending;
     handlers.activate({waitUntil:value=>pending=value});
     await pending;
-    assert.deepEqual(events,["removed turbo-shell-market-desk-v3","claimed"]);
+    assert.deepEqual(events,["removed turbo-shell-market-desk-v4","claimed"]);
 });

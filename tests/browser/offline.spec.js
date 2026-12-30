@@ -27,6 +27,7 @@ test("an offline reload keeps saved journal work and the study shell, with no ca
         const cache = await caches.open(keys.find(k=>k.startsWith("turbo-shell-")));
         return (await cache.keys()).map(r=>new URL(r.url).pathname);
     });
-    expect(paths).toEqual(expect.arrayContaining(["/","/market-clock.js","/briefing.js","/vendor/dm-sans.woff2"]));
+    expect(paths).toEqual(expect.arrayContaining(["/","/market-clock.js","/briefing.js","/vendor/dm-sans.woff2",
+        "/images/manhattan-night.webp","/images/manhattan-dawn.webp","/images/manhattan-day.webp"]));
     expect(paths.some(p=>p.startsWith("/api/"))).toBe(false);
 });

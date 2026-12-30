@@ -291,17 +291,29 @@ test("the session label, skyline and next open change together on an early close
     await page.clock.setFixedTime(new Date("2026-12-24T14:29:59Z"));
     await visit(page);
     const session = page.locator("#homeSession");
-    const sky = ()=>page.locator(".daily-cover").evaluate(e=>getComputedStyle(e,"::before").backgroundImage);
+    async function expectSkyline(scene) {
+        const cover = page.locator(".daily-cover");
+        const path = "/images/manhattan-" + scene + ".webp";
+        const source = await cover.evaluate(e=>getComputedStyle(e,"::before").backgroundImage);
+        expect(source).toBe('url("' + new URL(path,page.url()).href + '")');
+        const width = await page.evaluate(async path=>{
+            const photo = new Image();
+            photo.src = path;
+            await photo.decode();
+            return photo.naturalWidth;
+        },path);
+        expect(width).toBeGreaterThanOrEqual(1232);
+    }
     await expect(session).toHaveText("US market closed");
-    expect(await sky()).toContain("skyline.svg#before");
+    await expectSkyline("dawn");
     await page.clock.setFixedTime(new Date("2026-12-24T14:30:01Z"));
     await expect(session).toHaveText("US market open");
     await expect(page.locator("#homeSessionNote")).toContainText("closes early at 1:00 PM EST");
-    expect(await sky()).toContain("skyline.svg#open");
+    await expectSkyline("day");
     await page.clock.setFixedTime(new Date("2026-12-24T18:00:01Z"));
     await expect(session).toHaveText("US market closed");
     await expect(page.locator("#homeSessionNote")).toContainText("Mon, Dec 28 at 9:30 AM EST");
-    expect(await sky()).toMatch(/skyline\.svg"\)$/);
+    await expectSkyline("night");
     expect(apiRequests).toBe(0);
 });
 
