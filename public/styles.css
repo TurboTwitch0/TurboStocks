@@ -2563,7 +2563,7 @@ main:has(#home-page.active),#home-page { padding-top:0; }
     content:""; position:absolute; z-index:-1; pointer-events:none;
     inset:0 auto -48px 50%; width:100vw; transform:translateX(-50%);
     background:
-      linear-gradient(to top,var(--bg),transparent 18%),
+      linear-gradient(to top,var(--bg),transparent min(18%,92px)),
       linear-gradient(90deg,#061326fa 3%,#061326f0 27%,#061326cf 40%,#06132682 53%,#06132620 65%,transparent 75%),
       url("/images/manhattan-night.webp") center 54% / cover no-repeat #061326;
 }
@@ -2601,7 +2601,7 @@ main:has(#home-page.active),#home-page { padding-top:0; }
 @media(max-width:760px) {
     .hero h1 { font-size:clamp(33px,10vw,54px); max-width:14ch; margin:14px 0; }
     .hero > div:first-child { padding:24px 0 28px; }
-    .hero > div:first-child::before { inset-block:0; background:linear-gradient(#061326 80%,var(--bg)); }
+    .hero > div:first-child::before { inset-block:0 -28px; background:#061326; }
     .hero > div:first-child::after {
         content:""; pointer-events:none; align-self:center; width:100vw; height:clamp(156px,45vw,256px);
         order:1; margin-block:-5px -18px; z-index:-1;
